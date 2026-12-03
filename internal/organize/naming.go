@@ -54,35 +54,49 @@ func ActorDirectory(actors []string, max int) string {
 	return strings.Join(names, ",")
 }
 
-// Video file name markers for embedded Chinese subtitles: ABP-123-C, ABP-123C,
-// ABP-123-UC, ABP-123_ch, or 中文字幕 anywhere in the name.
+// Video file name markers for embedded Chinese subtitles, uncensored/cracked
+// cuts, 4K resolution, and multi-disc parts.
 var (
-	chineseWords  = regexp.MustCompile(`中文字幕|中字`)
-	chineseSuffix = regexp.MustCompile(`^[-_ .]?(?:U?C|CH)(?:[^A-Z0-9]|$)`)
-	partSuffix    = regexp.MustCompile(`^[-_ .]?(?:CD|PART|DISC|PT)[-_ .]?([0-9]{1,2})(?:[^A-Z0-9]|$)`)
-	letterPart    = regexp.MustCompile(`^[-_ .]([A-D])(?:[^A-Z0-9]|$)`)
-	digitPart     = regexp.MustCompile(`^[-_ .]([1-9])(?:[^A-Z0-9]|$)`)
+	chineseWords    = regexp.MustCompile(`中文字幕|中字`)
+	uncensoredWords = regexp.MustCompile(`(?i)无码破解|無碼破解|破解|leaked|uncensored`)
+	fourKPattern    = regexp.MustCompile(`(?i)(?:^|[^A-Z0-9])(?:4K|2160P)(?:[^A-Z0-9]|$)`)
+	ucSuffix        = regexp.MustCompile(`^[-_ .]?UC(?:[^A-Z0-9]|$)`)
+	uSuffix         = regexp.MustCompile(`^[-_ .]?U(?:[^A-Z0-9]|$)`)
+	chineseSuffix   = regexp.MustCompile(`^[-_ .]?(?:U?C|CH)(?:[^A-Z0-9]|$)`)
+	partSuffix      = regexp.MustCompile(`^[-_ .]?(?:CD|PART|DISC|PT)[-_ .]?([0-9]{1,2})(?:[^A-Z0-9]|$)`)
+	letterPart      = regexp.MustCompile(`^[-_ .]([A-D])(?:[^A-Z0-9]|$)`)
+	digitPart       = regexp.MustCompile(`^[-_ .]([1-9])(?:[^A-Z0-9]|$)`)
 )
 
 // Marks describes what a source file name says beyond the catalogue code.
 type Marks struct {
-	Chinese bool
+	Chinese    bool
+	Uncensored bool
+	FourK      bool
 	// Part is 1-based when the name carries a part marker, otherwise 0.
 	Part int
 }
 
-// ParseMarks reads subtitle and part markers that follow the code in name.
+// ParseMarks reads subtitle, cut, resolution, and part markers from name.
 func ParseMarks(name, code string) Marks {
 	var marks Marks
 	stem := strings.TrimSuffix(name, path.Ext(name))
 	marks.Chinese = chineseWords.MatchString(stem)
+	marks.Uncensored = uncensoredWords.MatchString(stem)
+	marks.FourK = fourKPattern.MatchString(stem)
 	rest, ok := afterCode(strings.ToUpper(stem), code)
 	if !ok {
 		return marks
 	}
-	if match := chineseSuffix.FindStringIndex(rest); match != nil {
+	if match := ucSuffix.FindStringIndex(rest); match != nil {
 		marks.Chinese = true
-		// Keep the terminator as the separator of a following part marker.
+		marks.Uncensored = true
+		rest = rest[max(match[1]-1, 0):]
+	} else if match := chineseSuffix.FindStringIndex(rest); match != nil {
+		marks.Chinese = true
+		rest = rest[max(match[1]-1, 0):]
+	} else if match := uSuffix.FindStringIndex(rest); match != nil {
+		marks.Uncensored = true
 		rest = rest[max(match[1]-1, 0):]
 	}
 	if match := partSuffix.FindStringSubmatch(rest); match != nil {
@@ -93,6 +107,22 @@ func ParseMarks(name, code string) Marks {
 		marks.Part, _ = strconv.Atoi(match[1])
 	}
 	return marks
+}
+
+// QualityRank compares release quality for automatic upgrades: Chinese subtitle
+// and uncensored/4K variants outrank plain releases; equal tiers compare size.
+func QualityRank(marks Marks) int {
+	score := 0
+	if marks.Chinese {
+		score += 4
+	}
+	if marks.Uncensored {
+		score += 2
+	}
+	if marks.FourK {
+		score += 1
+	}
+	return score
 }
 
 // afterCode returns the upper-cased text after the code, tolerating the
@@ -117,9 +147,23 @@ func afterCode(upper, code string) (string, bool) {
 // VideoName is the organized file name: {code}{-C}{-cdN}{ext}. part is
 // 1-based and only written when the movie has more than one video.
 func VideoName(code string, chinese bool, part, parts int, ext string) string {
+	return VideoNameWithMarks(code, Marks{Chinese: chinese}, part, parts, ext)
+}
+
+// VideoNameWithMarks formats the organized video file name preserving
+// Chinese subtitle (-C / -UC), uncensored (-U), 4K (-4K), and part markers.
+func VideoNameWithMarks(code string, marks Marks, part, parts int, ext string) string {
 	name := SafeName(codeid.Normalize(code))
-	if chinese {
+	switch {
+	case marks.Uncensored && marks.Chinese:
+		name += "-UC"
+	case marks.Uncensored:
+		name += "-U"
+	case marks.Chinese:
 		name += "-C"
+	}
+	if marks.FourK {
+		name += "-4K"
 	}
 	if parts > 1 && part > 0 {
 		name += "-cd" + strconv.Itoa(part)

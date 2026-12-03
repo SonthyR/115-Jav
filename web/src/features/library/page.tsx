@@ -9,7 +9,9 @@ import {
   LIBRARY_PAGE_SIZE,
   type LibraryFilter,
   type LibraryMovie,
-  useLibraryMovies
+  useDeleteLibraryMovie,
+  useLibraryMovies,
+  useRescrapeLibraryMovie
 } from '@/api/library'
 import { useAddOffline } from '@/api/offline'
 import { isScanTask, isTaskActive, useRetryTask, useTasks } from '@/api/tasks'
@@ -21,7 +23,16 @@ import { MovieGridLayout } from '@/components/movie/movie-grid-layout'
 import { MovieGridSkeleton } from '@/components/movie/movie-grid-skeleton'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Switch } from '@/components/ui/switch'
 import { LibraryFilters } from '@/features/library/filters'
 import { LibraryTable, LibraryTableSkeleton } from '@/features/library/library-table'
 import { LibraryMovieCard } from '@/features/library/movie-card'
@@ -32,13 +43,14 @@ import { sameSource } from '@/lib/source'
 import { cn } from 'cn'
 
 type LibraryView = 'grid' | 'table'
-type BulkAction = 'offline' | 'collection'
+type BulkAction = 'offline' | 'collection' | 'rescrape' | 'delete'
 
 type BulkBatch = {
   id: number
   movies: LibraryMovie[]
   action: BulkAction
   collectionID?: number
+  deleteCloud?: boolean
 }
 
 type BulkStats = {
@@ -78,6 +90,8 @@ export function LibraryPage({
     ids: new Set()
   }))
   const [batch, setBatch] = useState<BulkBatch>()
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleteCloud, setDeleteCloud] = useState(false)
   const bulkStats = useRef<BulkStats | undefined>(undefined)
   const selected = selection.key === selectionKey ? selection.ids : noSelection
   const source = library.data?.source
@@ -148,12 +162,24 @@ export function LibraryPage({
     startBulk(selectedMovies, 0, 'collection', collectionName, collectionID)
   }
 
+  function rescrapeSelected() {
+    if (selectedMovies.length === 0 || bulkDisabled) return
+    startBulk(selectedMovies, 0, 'rescrape')
+  }
+
+  function deleteSelected(cloud: boolean) {
+    if (selectedMovies.length === 0 || bulkDisabled) return
+    setConfirmDelete(false)
+    startBulk(selectedMovies, 0, 'delete', undefined, undefined, cloud)
+  }
+
   function startBulk(
     movies: LibraryMovie[],
     failed: number,
     action: BulkAction,
     collectionName?: string,
-    collectionID?: number
+    collectionID?: number,
+    cloud?: boolean
   ) {
     const id = Date.now()
     bulkStats.current = {
@@ -168,7 +194,8 @@ export function LibraryPage({
       id,
       movies,
       action,
-      collectionID
+      collectionID,
+      deleteCloud: cloud
     })
   }
 
@@ -183,18 +210,26 @@ export function LibraryPage({
     bulkStats.current = undefined
     setBatch(undefined)
     clearSelection()
-    const offline = stats.action === 'offline'
-    const description = `${stats.succeeded} 部${offline ? '已提交' : '已加入'}${
+    const labels: Record<BulkAction, { verb: string; title: string; noun: string }> = {
+      offline: { verb: '已提交', title: '已加入 115 下载', noun: '下载' },
+      collection: {
+        verb: '已加入',
+        title: `已加入收藏夹「${stats.collectionName ?? ''}」`,
+        noun: '收藏夹'
+      },
+      rescrape: { verb: '已提交重刮', title: '已提交批量重新刮削', noun: '重刮' },
+      delete: { verb: '已删除', title: '批量删除完成', noun: '删除' }
+    }
+    const label = labels[stats.action]
+    const description = `${stats.succeeded} 部${label.verb}${
       stats.failed > 0 ? `，${stats.failed} 部未完成` : ''
     }`
     if (stats.succeeded > 0 && stats.failed === 0) {
-      toast.success(offline ? '已加入 115 下载' : `已加入收藏夹「${stats.collectionName ?? ''}」`, {
-        description
-      })
+      toast.success(label.title, { description })
     } else if (stats.succeeded > 0) {
-      toast.warning(`部分影片未加入${offline ? '下载' : '收藏夹'}`, { description })
+      toast.warning(`部分影片${label.noun}失败`, { description })
     } else {
-      toast.warning(`未能加入${offline ? '下载' : '收藏夹'}`, { description })
+      toast.warning(`未能完成${label.noun}`, { description })
     }
   }
 
@@ -355,13 +390,38 @@ export function LibraryPage({
             variant="ghost"
             size="sm"
             disabled={bulkDisabled}
+            onClick={rescrapeSelected}
+            className="h-9 border border-background/25 px-3 text-xs text-background hover:bg-background/10 hover:text-background sm:h-8"
+          >
+            {batch?.action === 'rescrape' ? <LoaderCircleIcon className="animate-spin" /> : null}
+            重新刮削
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={bulkDisabled}
             onClick={addSelectedToOffline}
             className="h-9 border border-background/25 px-3 text-xs text-background hover:bg-background/10 hover:text-background sm:h-8"
           >
-            {batch ? <LoaderCircleIcon className="animate-spin" /> : null}
-            {batch ? '加入中' : '加入下载'}
+            {batch?.action === 'offline' ? <LoaderCircleIcon className="animate-spin" /> : null}
+            加入下载
           </Button>
           <BulkCollectionPicker disabled={bulkDisabled} onSelect={addSelectedToCollection} />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={bulkDisabled}
+            onClick={() => {
+              setDeleteCloud(false)
+              setConfirmDelete(true)
+            }}
+            className="h-9 border border-destructive/60 px-3 text-xs text-destructive hover:bg-destructive/15 hover:text-destructive sm:h-8"
+          >
+            {batch?.action === 'delete' ? <LoaderCircleIcon className="animate-spin" /> : null}
+            删除
+          </Button>
           <Button
             type="button"
             variant="secondary"
@@ -375,11 +435,57 @@ export function LibraryPage({
         </div>
       ) : null}
 
+      <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>批量删除 {selectedMovies.length} 部影片</DialogTitle>
+            <DialogDescription>
+              将从媒体库移除所选影片的索引并清理对应的本地 STRM、NFO 与字幕文件。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-3.5 py-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium">同步删除 115 网盘视频</p>
+              <p className="text-xs text-muted-foreground">
+                开启后把所选影片在 115 网盘中的视频文件一并移入回收站
+              </p>
+            </div>
+            <Switch checked={deleteCloud} onCheckedChange={setDeleteCloud} />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setConfirmDelete(false)}>
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={bulkDisabled}
+              onClick={() => deleteSelected(deleteCloud)}
+            >
+              确认删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {batch?.movies.map(movie =>
         batch.action === 'offline' ? (
           <BulkOfflineMovie
             key={`${batch.id}:${movie.id}`}
             movie={movie}
+            onSettled={succeeded => settleBulkMovie(batch.id, succeeded)}
+          />
+        ) : batch.action === 'rescrape' ? (
+          <BulkRescrapeMovie
+            key={`${batch.id}:${movie.id}`}
+            movie={movie}
+            onSettled={succeeded => settleBulkMovie(batch.id, succeeded)}
+          />
+        ) : batch.action === 'delete' ? (
+          <BulkDeleteMovie
+            key={`${batch.id}:${movie.id}`}
+            movie={movie}
+            deleteCloud={!!batch.deleteCloud}
             onSettled={succeeded => settleBulkMovie(batch.id, succeeded)}
           />
         ) : (
@@ -393,6 +499,69 @@ export function LibraryPage({
       )}
     </AppPage>
   )
+}
+
+function BulkRescrapeMovie({
+  movie,
+  onSettled
+}: {
+  movie: LibraryMovie
+  onSettled: (succeeded: boolean) => void
+}) {
+  const scrape = useRescrapeLibraryMovie(movie.id)
+  const mutate = useRef(scrape.mutate)
+  const settled = useRef(onSettled)
+  const started = useRef(false)
+
+  useEffect(() => {
+    mutate.current = scrape.mutate
+    settled.current = onSettled
+  }, [scrape.mutate, onSettled])
+
+  useEffect(() => {
+    if (started.current) return
+    started.current = true
+    mutate.current(undefined, {
+      onSuccess: () => settled.current(true),
+      onError: () => settled.current(false)
+    })
+  }, [movie.id])
+
+  return null
+}
+
+function BulkDeleteMovie({
+  movie,
+  deleteCloud,
+  onSettled
+}: {
+  movie: LibraryMovie
+  deleteCloud: boolean
+  onSettled: (succeeded: boolean) => void
+}) {
+  const remove = useDeleteLibraryMovie()
+  const mutate = useRef(remove.mutate)
+  const settled = useRef(onSettled)
+  const started = useRef(false)
+
+  useEffect(() => {
+    mutate.current = remove.mutate
+    settled.current = onSettled
+  }, [remove.mutate, onSettled])
+
+  useEffect(() => {
+    if (started.current) return
+    started.current = true
+    mutate.current(
+      { id: movie.id, deleteCloud },
+      {
+        onSuccess: () => settled.current(true),
+        onError: () => settled.current(false)
+      }
+    )
+  }, [movie.id, deleteCloud])
+
+  return null
 }
 
 function BulkOfflineMovie({

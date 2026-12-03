@@ -1,5 +1,12 @@
 import { Link } from '@tanstack/react-router'
-import { LoaderCircleIcon, PlayIcon, RotateCcwIcon, SettingsIcon } from 'lucide-react'
+import {
+  LinkIcon,
+  LoaderCircleIcon,
+  PlayIcon,
+  RotateCcwIcon,
+  SettingsIcon,
+  Trash2Icon
+} from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
@@ -7,16 +14,26 @@ import { describeApiError } from '@/api/client'
 import {
   type FailedItem,
   type OrganizeEntry,
+  useDeleteFailedItem,
   useFailedItems,
   useOrganizeConfig,
   useOrganizeLog,
   useRetryOrganize,
-  useRunOrganize
+  useRunOrganize,
+  useSubmitManualOffline
 } from '@/api/organize'
 import { AppPage } from '@/components/app-page'
 import { EmptyState } from '@/components/empty-state'
 import { InlineError } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -34,6 +51,7 @@ export function OrganizePage() {
   const config = useOrganizeConfig()
   const failed = useFailedItems()
   const run = useRunOrganize()
+  const [manualOpen, setManualOpen] = useState(false)
   const enabled = config.data?.rules?.some(rule => rule.enabled) ?? false
   const hasFailedFolder = config.data?.rules?.some(rule => rule.failed.id) ?? false
 
@@ -48,10 +66,19 @@ export function OrganizePage() {
             下载与整理
           </h1>
           <p className="mt-3 max-w-xl text-xs leading-6 tracking-wide text-muted-foreground">
-            整理前目录、失败的片子与执行记录。
+            整理前目录、失败的片子、手动提交离线与执行记录。
           </p>
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 md:h-9"
+            onClick={() => setManualOpen(true)}
+          >
+            <LinkIcon className="size-4" />
+            提交链接离线
+          </Button>
           <Button
             type="button"
             className="h-10 md:h-9"
@@ -78,6 +105,8 @@ export function OrganizePage() {
           </Button>
         </div>
       </header>
+
+      <ManualOfflineDialog open={manualOpen} onOpenChange={setManualOpen} />
 
       {config.isSuccess && !enabled ? (
         <InlineError className="border-b border-border py-3">
@@ -127,9 +156,102 @@ export function OrganizePage() {
   )
 }
 
+function ManualOfflineDialog({
+  open,
+  onOpenChange
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const [text, setText] = useState('')
+  const submit = useSubmitManualOffline()
+
+  const lines = text
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+
+  function handleSubmit() {
+    if (lines.length === 0 || submit.isPending) return
+    submit.mutate(lines, {
+      onSuccess: data => {
+        const results = data.results ?? []
+        const okCount = results.filter(r => r.ok).length
+        const failCount = results.length - okCount
+        if (okCount > 0 && failCount === 0) {
+          toast.success(`已提交 ${okCount} 条离线任务到 115`, {
+            description: '下载完成后将自动进入整理入库流程'
+          })
+          setText('')
+          onOpenChange(false)
+        } else if (okCount > 0) {
+          const failedLines = results.filter(r => !r.ok).map(r => r.url)
+          setText(failedLines.join('\n'))
+          toast.warning(`成功 ${okCount} 条，失败 ${failCount} 条`, {
+            description: results.find(r => !r.ok)?.error
+          })
+        } else {
+          toast.error('未能提交离线任务', {
+            description: results[0]?.error ?? '请检查链接格式是否正确'
+          })
+        }
+      },
+      onError: error => toast.error(describeApiError(error))
+    })
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={next => {
+        if (!submit.isPending) onOpenChange(next)
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>手动提交磁力 / ED2K 离线</DialogTitle>
+          <DialogDescription>
+            每行粘贴一条 magnet:? 或 ed2k:// 链接（单次最多 50 条），将直接离线到 115
+            整理前目录并在完成后自动整理入库。
+          </DialogDescription>
+        </DialogHeader>
+        <textarea
+          value={text}
+          onChange={event => setText(event.target.value)}
+          disabled={submit.isPending}
+          rows={6}
+          placeholder={'magnet:?xt=urn:btih:...\ned2k://|file|...|/'}
+          className="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs leading-5 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+        />
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={submit.isPending}
+            onClick={() => onOpenChange(false)}
+          >
+            取消
+          </Button>
+          <Button
+            type="button"
+            disabled={lines.length === 0 || submit.isPending}
+            onClick={handleSubmit}
+          >
+            {submit.isPending ? <LoaderCircleIcon className="animate-spin" /> : null}
+            提交 {lines.length > 0 ? `${lines.length} 条` : ''}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function FailedRow({ item }: { item: FailedItem }) {
   const [code, setCode] = useState(item.code ?? '')
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const retry = useRetryOrganize()
+  const remove = useDeleteFailedItem()
+  const busy = retry.isPending || remove.isPending
 
   function submit() {
     retry.mutate(
@@ -144,6 +266,16 @@ function FailedRow({ item }: { item: FailedItem }) {
         onError: error => toast.error(describeApiError(error))
       }
     )
+  }
+
+  function handleDelete() {
+    remove.mutate(item.name, {
+      onSuccess: () => {
+        setConfirmDelete(false)
+        toast.success(`已将「${item.name}」移入 115 回收站`)
+      },
+      onError: error => toast.error(describeApiError(error))
+    })
   }
 
   return (
@@ -165,13 +297,14 @@ function FailedRow({ item }: { item: FailedItem }) {
           value={code}
           placeholder="番号，如 SSIS-123"
           className="h-10 w-full font-mono text-xs md:h-8 md:w-44"
+          disabled={busy}
           onChange={event => setCode(event.target.value)}
         />
         <Button
           type="submit"
           variant="outline"
           className="h-10 md:h-8"
-          disabled={!code.trim() || retry.isPending}
+          disabled={!code.trim() || busy}
         >
           {retry.isPending ? (
             <LoaderCircleIcon className="size-4 animate-spin" />
@@ -180,7 +313,56 @@ function FailedRow({ item }: { item: FailedItem }) {
           )}
           重新整理
         </Button>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-10 text-destructive hover:bg-destructive/10 hover:text-destructive md:h-8"
+          disabled={busy}
+          title="移入 115 回收站"
+          onClick={() => setConfirmDelete(true)}
+        >
+          {remove.isPending ? (
+            <LoaderCircleIcon className="size-4 animate-spin" />
+          ) : (
+            <Trash2Icon className="size-4" />
+          )}
+          删除
+        </Button>
       </form>
+
+      <Dialog
+        open={confirmDelete}
+        onOpenChange={open => {
+          if (!remove.isPending) setConfirmDelete(open)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>移入 115 回收站</DialogTitle>
+            <DialogDescription className="break-all">
+              确定将失败目录中的「{item.name}」移入 115 回收站吗？可在 115 客户端回收站中找回。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={remove.isPending}
+              onClick={() => setConfirmDelete(false)}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={handleDelete}
+            >
+              {remove.isPending ? '删除中…' : '确认移入回收站'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </li>
   )
 }

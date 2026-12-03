@@ -55,6 +55,7 @@ const emptyRule: OrganizeRule = {
 
 const actorOptions = [1, 2, 3, 4, 5]
 const sizeOptions = [100, 200, 300, 500, 1000]
+const intervalOptions = [1, 2, 5, 10, 15, 30, 60]
 
 export function OrganizeSection() {
   const account = usePanAccount()
@@ -106,7 +107,7 @@ export function OrganizeSection() {
 
       <SettingRow
         title="自动整理"
-        description="每 5 分钟检查一次整理前目录；一键加入 115 的下载完成后也会自动整理"
+        description={`每 ${config?.interval_minutes ?? 5} 分钟检查一次整理前目录；一键加入 115 的下载完成后也会自动整理`}
         inline
       >
         <Switch
@@ -114,6 +115,44 @@ export function OrganizeSection() {
           disabled={disabled || !rule.source.id || !mounted}
           onCheckedChange={enabled => save({}, { enabled })}
         />
+      </SettingRow>
+
+      <SettingRow title="自动整理周期" description="定时巡检整理前目录的间隔时间，保存后立即生效">
+        <Select
+          value={String(config?.interval_minutes ?? 5)}
+          disabled={disabled}
+          onValueChange={value => save({ interval_minutes: Number(value) })}
+        >
+          <SelectTrigger className="w-32">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {intervalOptions.map(minutes => (
+              <SelectItem key={minutes} value={String(minutes)}>
+                每 {minutes} 分钟
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </SettingRow>
+
+      <SettingRow
+        title="重复影片策略"
+        description="目标番号目录已有视频时的处理方式；自动洗版优先中字/破解/4K，同级更大体积替换旧版并移入 115 回收站"
+      >
+        <Select
+          value={config?.duplicate_policy ?? 'fail'}
+          disabled={disabled}
+          onValueChange={value => save({ duplicate_policy: value as 'fail' | 'upgrade' })}
+        >
+          <SelectTrigger className="w-40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="fail">跳过并移入失败</SelectItem>
+            <SelectItem value="upgrade">自动洗版替换旧版</SelectItem>
+          </SelectContent>
+        </Select>
       </SettingRow>
 
       <SettingRow

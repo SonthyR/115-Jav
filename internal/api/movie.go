@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/ppxb/miyabi/internal/domain"
@@ -17,6 +18,28 @@ type LibraryManager interface {
 	StartScan(context.Context) (domain.TaskInfo, error)
 	StartRebuild(context.Context) (domain.TaskInfo, error)
 	RescrapeMovie(context.Context, int, string) (domain.TaskInfo, error)
+}
+
+type movieDeleter interface {
+	DeleteMovie(context.Context, int, bool) error
+}
+
+func libraryMovieDeleteHandler(library LibraryManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		uri, ok := bindURI[struct {
+			ID int `uri:"id" binding:"min=1"`
+		}](c)
+		if !ok {
+			return
+		}
+		deleter, ok := library.(movieDeleter)
+		if !ok {
+			c.Error(domain.E(domain.KindNotFound, "不支持删除影片", nil))
+			return
+		}
+		deleteCloud := c.Query("delete_cloud") == "1" || strings.EqualFold(c.Query("delete_cloud"), "true")
+		respond(c, gin.H{"deleted": true}, deleter.DeleteMovie(c.Request.Context(), uri.ID, deleteCloud))
+	}
 }
 
 func libraryMovieScrapeHandler(library LibraryManager) gin.HandlerFunc {

@@ -46,6 +46,15 @@ type Rule struct {
 	Failed  Folder `json:"failed"`
 }
 
+const (
+	DuplicateFail    = "fail"
+	DuplicateUpgrade = "upgrade"
+
+	DefaultIntervalMinutes = 5
+	minIntervalMinutes     = 1
+	maxIntervalMinutes     = 1440
+)
+
 type Config struct {
 	Rules      []Rule `json:"rules"`
 	MaxActors  int    `json:"max_actors"`
@@ -54,11 +63,23 @@ type Config struct {
 	// TitleCode writes the code in front of NFO titles, so Emby finds a movie
 	// by its code. Nil, as in configurations saved before it, means on.
 	TitleCode *bool `json:"title_code,omitempty"`
+	// DuplicatePolicy controls what happens when {actor}/{code} already holds video:
+	// "fail" (default) reports failure, "upgrade" replaces older/lower-tier videos.
+	DuplicatePolicy string `json:"duplicate_policy,omitempty"`
+	// IntervalMinutes controls how often the periodic organize loop runs.
+	IntervalMinutes int `json:"interval_minutes,omitempty"`
 }
 
 func DefaultConfig() Config {
 	on := true
-	return Config{MaxActors: DefaultMaxActors, MinVideoMB: 200, CleanJunk: true, TitleCode: &on}
+	return Config{
+		MaxActors:       DefaultMaxActors,
+		MinVideoMB:      200,
+		CleanJunk:       true,
+		TitleCode:       &on,
+		DuplicatePolicy: DuplicateFail,
+		IntervalMinutes: DefaultIntervalMinutes,
+	}
 }
 
 func (cfg Config) normalized() Config {
@@ -70,6 +91,14 @@ func (cfg Config) normalized() Config {
 	}
 	if cfg.TitleCode == nil {
 		cfg.TitleCode = DefaultConfig().TitleCode
+	}
+	if cfg.DuplicatePolicy != DuplicateUpgrade {
+		cfg.DuplicatePolicy = DuplicateFail
+	}
+	if cfg.IntervalMinutes < minIntervalMinutes {
+		cfg.IntervalMinutes = DefaultIntervalMinutes
+	} else if cfg.IntervalMinutes > maxIntervalMinutes {
+		cfg.IntervalMinutes = maxIntervalMinutes
 	}
 	return cfg
 }
@@ -120,6 +149,8 @@ type Service struct {
 	aliases *actoralias.Index
 	// placeDelay separates Place's attempts to find a download.
 	placeDelay time.Duration
+	// intervalChanged notifies the periodic organizer loop when IntervalMinutes changes.
+	intervalChanged chan struct{}
 
 	running sync.Mutex
 	mu      sync.Mutex
@@ -133,10 +164,25 @@ type Service struct {
 func New(db *ent.Client, d *drive.Drive, metadata Resolver, scanner Scanner, wake func()) *Service {
 	return &Service{
 		db: db, metadata: metadata, scanner: scanner, wake: wake, aliases: actoralias.New(db),
-		open:  func(ctx context.Context) (Files, error) { return d.OpenFiles(ctx) },
-		sizes: make(map[string]string), failed: make(map[string]string),
-		placeDelay: 5 * time.Second,
+		open:            func(ctx context.Context) (Files, error) { return d.OpenFiles(ctx) },
+		sizes:           make(map[string]string), failed: make(map[string]string),
+		placeDelay:      5 * time.Second,
+		intervalChanged: make(chan struct{}, 1),
 	}
+}
+
+// Interval returns the configured automatic organize polling interval.
+func (s *Service) Interval(ctx context.Context) time.Duration {
+	cfg, err := s.Config(ctx)
+	if err != nil {
+		return time.Duration(DefaultIntervalMinutes) * time.Minute
+	}
+	return time.Duration(cfg.IntervalMinutes) * time.Minute
+}
+
+// IntervalChanged returns a channel signaled whenever the organize interval changes.
+func (s *Service) IntervalChanged() <-chan struct{} {
+	return s.intervalChanged
 }
 
 func (s *Service) Config(ctx context.Context) (Config, error) {
@@ -161,6 +207,10 @@ func (s *Service) UpdateConfig(ctx context.Context, cfg Config) (Config, error) 
 		return Config{}, err
 	}
 	nfo.SetTitleCode(*cfg.TitleCode)
+	select {
+	case s.intervalChanged <- struct{}{}:
+	default:
+	}
 	return cfg, nil
 }
 
@@ -525,11 +575,17 @@ func (r *run) plan(ctx context.Context, item release) (plan, string) {
 	folder := ParseMarks(item.entry.Name, p.code)
 	for i, video := range videos {
 		marks := ParseMarks(video.Name, p.code)
-		part := i + 1
-		if marks.Part > 0 {
-			part = marks.Part
+		merged := Marks{
+			Chinese:    marks.Chinese || folder.Chinese,
+			Uncensored: marks.Uncensored || folder.Uncensored,
+			FourK:      marks.FourK || folder.FourK,
+			Part:       marks.Part,
 		}
-		name := VideoName(p.code, marks.Chinese || folder.Chinese, part, len(videos), path.Ext(video.Name))
+		part := i + 1
+		if merged.Part > 0 {
+			part = merged.Part
+		}
+		name := VideoNameWithMarks(p.code, merged, part, len(videos), path.Ext(video.Name))
 		p.moves = append(p.moves, move{file: video, name: name})
 	}
 	stem := strings.TrimSuffix(p.moves[0].name, path.Ext(p.moves[0].name))
@@ -604,8 +660,26 @@ func (r *run) execute(ctx context.Context, rule Rule, item release, p plan) (str
 		if err != nil {
 			return "", err
 		}
-		if slices.ContainsFunc(existing, func(file pan.File) bool { return domain.IsVideo(file.Name) && file.Size >= domain.MinVideoSize }) {
-			return "", fmt.Errorf("整理后目录已有 %s/%s 的视频", p.actorDir, codeName)
+		var oldVideos []pan.File
+		for _, f := range existing {
+			if domain.IsVideo(f.Name) && f.Size >= domain.MinVideoSize {
+				oldVideos = append(oldVideos, f)
+			}
+		}
+		if len(oldVideos) > 0 {
+			if r.cfg.DuplicatePolicy != DuplicateUpgrade {
+				return "", fmt.Errorf("整理后目录已有 %s/%s 的视频", p.actorDir, codeName)
+			}
+			if !shouldUpgradeRelease(p.code, oldVideos, p.moves) {
+				return "", fmt.Errorf("整理后目录已有同级或更优版本的 %s/%s", p.actorDir, codeName)
+			}
+			oldIDs := make([]string, len(oldVideos))
+			for i, f := range oldVideos {
+				oldIDs[i] = f.ID
+			}
+			if err := r.files.Delete(ctx, oldIDs, codeID); err != nil {
+				return "", fmt.Errorf("回收旧版视频失败：%w", err)
+			}
 		}
 	} else if codeID, err = r.files.Mkdir(ctx, actorID, codeName); err != nil {
 		return "", fmt.Errorf("创建番号目录失败：%w", err)
@@ -628,6 +702,33 @@ func (r *run) execute(ctx context.Context, rule Rule, item release, p plan) (str
 		}
 	}
 	return codeID, nil
+}
+
+// shouldUpgradeRelease reports whether the incoming release outranks existing
+// videos in quality markers (Chinese / uncensored / 4K) or is meaningfully larger
+// (at least 10% larger) within the same quality tier.
+func shouldUpgradeRelease(code string, existing []pan.File, incoming []move) bool {
+	var oldRank, newRank int
+	var oldSize, newSize int64
+	for _, f := range existing {
+		if r := QualityRank(ParseMarks(f.Name, code)); r > oldRank {
+			oldRank = r
+		}
+		oldSize += f.Size
+	}
+	for _, m := range incoming {
+		if !domain.IsVideo(m.name) {
+			continue
+		}
+		if r := QualityRank(ParseMarks(m.name, code)); r > newRank {
+			newRank = r
+		}
+		newSize += m.file.Size
+	}
+	if newRank != oldRank {
+		return newRank > oldRank
+	}
+	return newSize > oldSize+oldSize/10
 }
 
 // scan queues a targeted scan of an organized code folder.

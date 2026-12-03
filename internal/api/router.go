@@ -42,7 +42,9 @@ type Dependencies struct {
 	EmbyLibrary    EmbyLibrary
 	EmbySubtitles  SubtitleSource
 	Avatars        AvatarSource
+	Bridge         BridgeManager
 	Frontend       fs.FS
+	PublicURL      string
 	STRMToken      string
 	TrustedProxies []string
 	// Lite tells the web app to hide playback; the Emby API is off then too.
@@ -74,6 +76,52 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	loginLimiter := newLoginRateLimiter(5, 5*time.Minute, 24*time.Hour)
 	if deps.EmbyLibrary != nil {
 		router.Use(newEmbyServer(deps, loginLimiter).middleware)
+	}
+
+	if deps.Bridge != nil {
+		bridgeGroup := router.Group("/api/bridge", noStore(), bridgeCORSMiddleware())
+		bridgeGroup.GET("/115-jav.user.js", bridgeUserscriptHandler(deps.Bridge, deps.Access, deps.PublicURL))
+		bridgeAuthed := bridgeGroup.Group("", bridgeAuthMiddleware(deps.Bridge))
+		bridgeAuthed.GET("/ping", bridgePingHandler(deps))
+		bridgeAuthed.POST("/states", bridgeStatesHandler(deps.Bridge))
+		bridgeAuthed.GET("/actor", bridgeActorHandler(deps.Bridge))
+		bridgeAuthed.POST("/offline", bridgeOfflineAddHandler(deps.Offline))
+		bridgeAuthed.POST("/offline/:id/next", offlineControlHandler(deps.Offline, true))
+		bridgeAuthed.POST("/offline/:id/cancel", offlineControlHandler(deps.Offline, false))
+		bridgeAuthed.POST("/manual", offlineManualHandler(deps.Offline))
+		bridgeAuthed.POST("/subscriptions", bridgeSubscriptionCreateHandler(deps.Monitor))
+		bridgeAuthed.DELETE("/subscriptions/:id", subscriptionRemoveHandler(deps.Monitor))
+		bridgeAuthed.GET("/magnets/:id", bridgeMagnetsHandler(deps.Catalogue))
+		bridgeAuthed.GET("/subtitles", bridgeSubtitlesHandler(deps.Bridge))
+		bridgeAuthed.GET("/subtitles/download", bridgeSubtitleDownloadHandler(deps.Bridge))
+		bridgeAuthed.GET("/ignored", bridgeIgnoredListHandler(deps.Bridge))
+		bridgeAuthed.POST("/ignored", bridgeIgnoredHandler(deps.Bridge))
+		bridgeAuthed.GET("/activity", bridgeActivityHandler(deps))
+		bridgeAuthed.GET("/search", bridgeLibrarySearchHandler(deps.Library))
+		bridgeAuthed.GET("/preview/:id", bridgePreviewHandler(deps))
+		bridgeAuthed.GET("/image", imageHandler(deps.Catalogue))
+		if deps.Collections != nil {
+			bridgeAuthed.GET("/collections", collectionListHandler(deps.Collections))
+			bridgeAuthed.POST("/collections", collectionCreateHandler(deps.Collections))
+			bridgeAuthed.GET("/movies/:id/collections", movieCollectionsHandler(deps.Collections))
+			bridgeAuthed.PUT("/collections/:id/movies/:movieID", collectionAddHandler(deps.Collections))
+			bridgeAuthed.DELETE("/collections/:id/movies/:movieID", collectionRemoveHandler(deps.Collections))
+		}
+		if deps.Playback != nil {
+			bridgeAuthed.PUT("/movies/:id/played", markPlayedHandler(deps.Playback))
+			bridgeAuthed.GET("/movies/:id/play", bridgePlayInfoHandler(deps))
+		}
+		if deps.STRM != nil {
+			bridgeStream := playStreamHandler(deps.STRM)
+			bridgeAuthed.GET("/play/file/:fileID/*filename", bridgeStream)
+			bridgeAuthed.HEAD("/play/file/:fileID/*filename", bridgeStream)
+		}
+		if deps.Subtitles != nil {
+			bridgeAuthed.POST("/movies/:id/subtitles/attach", bridgeSubtitleAttachHandler(deps.Subtitles))
+		}
+		if deps.Organize != nil {
+			bridgeAuthed.POST("/organize/run", organizeRunHandler(deps.Organize))
+		}
 	}
 
 	api := router.Group("/api", sameOriginMiddleware())
@@ -108,9 +156,16 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	settingsAPI.PUT("/subscription", subscriptionSettingsUpdateHandler(deps.Monitor))
 	settingsAPI.GET("/javdb", javdbAccountHandler(deps.JavDB))
 	settingsAPI.POST("/javdb", javdbAccountUpdateHandler(deps.JavDB))
+	if deps.Bridge != nil {
+		settingsAPI.GET("/bridge", bridgeSettingsHandler(deps.Bridge, deps.PublicURL))
+		settingsAPI.PUT("/bridge", bridgeSettingsUpdateHandler(deps.Bridge, deps.PublicURL))
+		settingsAPI.POST("/bridge/token", bridgeRotateTokenHandler(deps.Bridge, deps.PublicURL))
+		settingsAPI.DELETE("/bridge/ignored", bridgeClearIgnoredHandler(deps.Bridge))
+	}
 
 	protected.GET("/library/movies", libraryMoviesHandler(deps.Library))
 	protected.GET("/library/movies/:id", libraryMovieHandler(deps.Library))
+	protected.DELETE("/library/movies/:id", libraryMovieDeleteHandler(deps.Library))
 	protected.POST("/library/movies/:id/scrape", libraryMovieScrapeHandler(deps.Library))
 	protected.GET("/library/movies/:id/previews/:index", libraryPreviewHandler(deps.Library, deps.Metadata))
 	protected.POST("/library/scan", libraryScanHandler(deps.Library, deps.Emby))
@@ -150,6 +205,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		protected.POST("/organize/actors/link", actorLinkStartHandler(deps.ActorLinks))
 	}
 	protected.GET("/organize/failed", noStore(), organizeFailedHandler(deps.Organize))
+	protected.DELETE("/organize/failed", organizeDeleteFailedHandler(deps.Organize))
 	protected.POST("/organize/retry", organizeRetryHandler(deps.Organize))
 
 	protected.GET("/tasks", noStore(), tasksHandler(deps.Tasks))
@@ -157,6 +213,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	protected.PUT("/tasks/library-control", taskLibraryControlHandler(deps.Tasks))
 	protected.GET("/tasks/events", taskEventsHandler(deps.Tasks))
 	protected.GET("/offline/tasks", noStore(), offlineActivityHandler(deps.Offline))
+	protected.POST("/offline/manual", offlineManualHandler(deps.Offline))
 	protected.POST("/offline/tasks/:id/cancel", offlineControlHandler(deps.Offline, false))
 	protected.POST("/offline/tasks/:id/next", offlineControlHandler(deps.Offline, true))
 

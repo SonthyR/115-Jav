@@ -111,6 +111,12 @@ test.each([
       assert.deepEqual(data.map.get(target.target_id), target)
     }
     assert.equal(data.map.get('missing-target'), undefined)
+
+    // A second observer on the same query shares the exact cached Map (F03).
+    const secondObserver = observe(client, options)
+    const secondResult = await settled(secondObserver)
+    const secondData = secondResult.data as ReturnType<typeof useSubscriptionTargets>['data']
+    assert.equal(secondData?.map, data.map)
   }
 )
 

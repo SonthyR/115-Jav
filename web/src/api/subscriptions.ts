@@ -52,6 +52,26 @@ const listOptions = {
   refetchOnMount: 'always'
 } as const
 
+type IndexedSubscriptionTargets = {
+  list: SubscriptionTarget[]
+  map: Map<string, SubscriptionTarget>
+}
+
+// Share one Map per fetched targets array across every card observer (F03).
+const indexedTargetsCache = new WeakMap<SubscriptionTarget[], IndexedSubscriptionTargets>()
+
+function indexSubscriptionTargets(targets: SubscriptionTarget[]): IndexedSubscriptionTargets {
+  const cached = indexedTargetsCache.get(targets)
+  if (cached) return cached
+  const map = new Map<string, SubscriptionTarget>()
+  for (const item of targets) {
+    map.set(item.target_id, item)
+  }
+  const indexed = { list: targets, map }
+  indexedTargetsCache.set(targets, indexed)
+  return indexed
+}
+
 export function useSubscriptionTargets(kind?: SubscriptionKind) {
   return useQuery({
     queryKey: subscriptionKeys.targets(kind),
@@ -62,13 +82,7 @@ export function useSubscriptionTargets(kind?: SubscriptionKind) {
         signal
       ),
     staleTime: Infinity,
-    select: targets => {
-      const map = new Map<string, SubscriptionTarget>()
-      for (const item of targets) {
-        map.set(item.target_id, item)
-      }
-      return { list: targets, map }
-    }
+    select: indexSubscriptionTargets
   })
 }
 
@@ -91,7 +105,11 @@ export function useSubscription(kind: SubscriptionKind, targetID: string) {
   const targets = useSubscriptionTargets(kind)
   return {
     subscription: targets.data?.map.get(targetID),
-    isPending: targets.isPending
+    isPending: targets.isPending,
+    isError: targets.isError,
+    isFetching: targets.isFetching,
+    error: targets.error,
+    refetch: targets.refetch
   }
 }
 

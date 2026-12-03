@@ -1,4 +1,10 @@
-import { BellPlusIcon, BellRingIcon, CircleCheckIcon, LoaderCircleIcon } from 'lucide-react'
+import {
+  AlertCircleIcon,
+  BellPlusIcon,
+  BellRingIcon,
+  CircleCheckIcon,
+  LoaderCircleIcon
+} from 'lucide-react'
 import type { MouseEvent } from 'react'
 
 import type { DiscoverMovie } from '@/api/discover'
@@ -14,22 +20,32 @@ export function MovieSubscribeButton({
   movie: DiscoverMovie
   showLabel?: boolean
 }) {
-  const { subscription, isPending } = useSubscription('movie', movie.id)
+  const { subscription, isPending, isError, isFetching, refetch } = useSubscription(
+    'movie',
+    movie.id
+  )
   const add = useAddSubscription()
+  const unknownError = isError && !subscription
   const waiting = subscription?.status === 'waiting'
   const added = subscription?.status === 'added'
-  const canSubscribe = !waiting && !added
-  const label = waiting
-    ? '已订阅，将持续检查符合偏好的磁力'
-    : added
-      ? '已加入 115 离线下载'
-      : subscription
-        ? '重新订阅'
-        : '订阅影片'
+  const canSubscribe = !unknownError && !waiting && !added
+  const label = unknownError
+    ? '订阅状态读取失败，点击重试'
+    : waiting
+      ? '已订阅，将持续检查符合偏好的磁力'
+      : added
+        ? '已加入 115 离线下载'
+        : subscription
+          ? '重新订阅'
+          : '订阅影片'
 
   function handleClick(event: MouseEvent<HTMLButtonElement>) {
     event.preventDefault()
     event.stopPropagation()
+    if (unknownError) {
+      void refetch()
+      return
+    }
     if (!canSubscribe || add.isPending) return
     add.mutate({ kind: 'movie', target_id: movie.id })
   }
@@ -39,22 +55,24 @@ export function MovieSubscribeButton({
       <TooltipTrigger asChild>
         <Button
           type="button"
-          variant={canSubscribe ? 'outline' : 'default'}
+          variant={canSubscribe || unknownError ? 'outline' : 'default'}
           size={showLabel ? 'lg' : 'icon-sm'}
           aria-label={label}
           title={label}
-          disabled={isPending || add.isPending}
+          disabled={isPending || add.isPending || (unknownError && isFetching)}
           className={
             showLabel
               ? 'h-10 border-white/25 bg-white/10 px-4 text-xs text-white backdrop-blur hover:bg-white/20 hover:text-white'
-              : canSubscribe
+              : canSubscribe || unknownError
                 ? 'size-10 bg-background/85 backdrop-blur sm:size-9'
                 : 'size-10 sm:size-9'
           }
           onClick={handleClick}
         >
-          {add.isPending ? (
+          {add.isPending || (unknownError && isFetching) ? (
             <LoaderCircleIcon className="animate-spin" />
+          ) : unknownError ? (
+            <AlertCircleIcon />
           ) : added ? (
             <CircleCheckIcon />
           ) : waiting ? (
@@ -62,7 +80,15 @@ export function MovieSubscribeButton({
           ) : (
             <BellPlusIcon />
           )}
-          {showLabel ? (waiting ? '已订阅' : added ? '已加入' : '订阅') : null}
+          {showLabel
+            ? unknownError
+              ? '重试状态'
+              : waiting
+                ? '已订阅'
+                : added
+                  ? '已加入'
+                  : '订阅'
+            : null}
         </Button>
       </TooltipTrigger>
       <TooltipContent side="left">{label}</TooltipContent>

@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ppxb/miyabi/internal/actoralias"
+	"github.com/ppxb/miyabi/internal/domain"
 	"github.com/ppxb/miyabi/internal/organize"
 )
 
@@ -118,5 +119,20 @@ func organizeRetryHandler(manager OrganizeManager) gin.HandlerFunc {
 		}
 		entry, err := manager.Retry(c.Request.Context(), request.Name, request.Code)
 		respond(c, entry, err)
+	}
+}
+
+type failedDeleter interface {
+	DeleteFailed(ctx context.Context, name string) error
+}
+
+func organizeDeleteFailedHandler(manager OrganizeManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		deleter, ok := manager.(failedDeleter)
+		if !ok {
+			c.Error(domain.E(domain.KindNotFound, "不支持删除失败项", nil))
+			return
+		}
+		respond(c, gin.H{"deleted": true}, deleter.DeleteFailed(c.Request.Context(), c.Query("name")))
 	}
 }

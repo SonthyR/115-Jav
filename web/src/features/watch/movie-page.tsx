@@ -183,6 +183,7 @@ function WatchMovieContent({ id, movie }: { id: number; movie: LibraryMovieDetai
               <LibraryMovieActions
                 movie={{ id, code: movie.code }}
                 disabled={movie.scrape_status === 'pending'}
+                onDeleted={() => void router.navigate({ to: '/library' })}
                 trigger={
                   <Button
                     size="icon-lg"

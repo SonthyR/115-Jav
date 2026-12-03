@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { apiGet, apiPost, apiPut } from '@/api/client'
+import { apiDelete, apiGet, apiPost, apiPut } from '@/api/client'
 import { libraryKeys } from '@/api/library'
 
 export type OrganizeFolder = {
@@ -22,6 +22,8 @@ export type OrganizeConfig = {
   clean_junk: boolean
   // Absent in configurations saved before it; the backend treats that as on.
   title_code?: boolean
+  duplicate_policy?: 'fail' | 'upgrade'
+  interval_minutes?: number
 }
 
 export type OrganizeEntry = {
@@ -179,5 +181,31 @@ export function useRetryOrganize() {
       void queryClient.invalidateQueries({ queryKey: organizeKeys.log })
       void queryClient.invalidateQueries({ queryKey: organizeKeys.failed })
     }
+  })
+}
+
+export function useDeleteFailedItem() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (name: string) =>
+      apiDelete<{ deleted: boolean }>(`/api/organize/failed?name=${encodeURIComponent(name)}`),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: organizeKeys.log })
+      void queryClient.invalidateQueries({ queryKey: organizeKeys.failed })
+    }
+  })
+}
+
+export type ManualOfflineResult = {
+  url: string
+  ok: boolean
+  hash?: string
+  error?: string
+}
+
+export function useSubmitManualOffline() {
+  return useMutation({
+    mutationFn: (urls: string[]) =>
+      apiPost<{ results: ManualOfflineResult[] }>('/api/offline/manual', { urls })
   })
 }

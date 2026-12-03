@@ -13,6 +13,7 @@ import (
 	"github.com/ppxb/miyabi"
 	"github.com/ppxb/miyabi/internal/actoralias"
 	"github.com/ppxb/miyabi/internal/api"
+	"github.com/ppxb/miyabi/internal/bridge"
 	"github.com/ppxb/miyabi/internal/catalogue"
 	"github.com/ppxb/miyabi/internal/config"
 	"github.com/ppxb/miyabi/internal/database"
@@ -42,7 +43,6 @@ import (
 const (
 	offlineSyncInterval  = 30 * time.Second
 	monitorCheckInterval = 5 * time.Minute
-	organizeInterval     = 5 * time.Minute
 	maintenanceInterval  = time.Hour
 	// Bound a remote offline submission after detaching from its caller.
 	offlineSubmitTimeout = 2 * time.Minute
@@ -215,6 +215,16 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 		return err
 	})
 	subtitlePlayer := subtitle.NewPlayer(store.Client, subtitleFinder, exportMgr)
+	bridgeSvc, err := bridge.New(ctx, store.Client, driveSvc, subtitleFinder)
+	if err != nil {
+		scrapeSvc.Close()
+		embySvc.Close()
+		metadataSvc.Close()
+		catalogueSvc.Close()
+		driveSvc.Close()
+		_ = store.Close()
+		return nil, fmt.Errorf("initialize bridge service: %w", err)
+	}
 	var embyLibrary api.EmbyLibrary = libSvc
 	if cfg.Lite {
 		embyLibrary = nil
@@ -244,7 +254,9 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 		EmbySubtitles:  subtitlePlayer,
 		Transcoder:     relay,
 		Avatars:        gfriendsClient,
+		Bridge:         bridgeSvc,
 		Frontend:       miyabi.Frontend(),
+		PublicURL:      cfg.PublicURL,
 		STRMToken:      cfg.STRMToken,
 		TrustedProxies: cfg.TrustedProxies,
 		Lite:           cfg.Lite,
@@ -297,7 +309,7 @@ func (a *App) Run(ctx context.Context) error {
 		tasks.RunPeriodic(ctx, a.logger, "monitor", monitorCheckInterval, a.monitors.Pending(), a.monitors.Check)
 	})
 	workers.Go(func() {
-		tasks.RunPeriodic(ctx, a.logger, "organize 115", organizeInterval, nil, a.organizer.Run)
+		a.runOrganizeLoop(ctx)
 	})
 	workers.Go(func() {
 		tasks.RunPeriodic(ctx, a.logger, "daily maintenance", maintenanceInterval, nil, a.maintenance.Daily)
@@ -331,6 +343,36 @@ func (a *App) Run(ctx context.Context) error {
 	workers.Wait()
 	a.logger.Info("HTTP server stopped")
 	return runError
+}
+
+// runOrganizeLoop polls the 115 inbox using the configurable interval, resetting
+// the timer whenever the user updates organize settings.
+func (a *App) runOrganizeLoop(ctx context.Context) {
+	runOnce := func() {
+		if err := a.organizer.Run(ctx); err != nil && ctx.Err() == nil {
+			a.logger.ErrorContext(ctx, "organize 115", "error", err)
+		}
+	}
+	runOnce()
+	timer := time.NewTimer(a.organizer.Interval(ctx))
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			runOnce()
+			timer.Reset(a.organizer.Interval(ctx))
+		case <-a.organizer.IntervalChanged():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(a.organizer.Interval(ctx))
+		}
+	}
 }
 
 // Close releases resources held by the application.

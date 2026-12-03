@@ -32,7 +32,8 @@ func TestParseMarks(t *testing.T) {
 		{"[98t.tv]pred-403-C.mp4", "PRED-403", Marks{Chinese: true}},
 		{"[98t.tv]pppe-040.mp4", "PPPE-040", Marks{}},
 		{"ABP-123C.mp4", "ABP-123", Marks{Chinese: true}},
-		{"abp123-uc.mkv", "ABP-123", Marks{Chinese: true}},
+		{"abp123-uc.mkv", "ABP-123", Marks{Chinese: true, Uncensored: true}},
+		{"abp123-u.mkv", "ABP-123", Marks{Uncensored: true}},
 		{"ABP-123_ch.mp4", "ABP-123", Marks{Chinese: true}},
 		{"ABP-123 中文字幕.mp4", "ABP-123", Marks{Chinese: true}},
 		{"ABP-123-CD1.mp4", "ABP-123", Marks{Part: 1}},
@@ -42,7 +43,8 @@ func TestParseMarks(t *testing.T) {
 		{"ABP-123-B.mp4", "ABP-123", Marks{Part: 2}},
 		{"ABP-123_2.mp4", "ABP-123", Marks{Part: 2}},
 		{"ABP-1234.mp4", "ABP-123", Marks{}},
-		{"ABP-123-4K.mp4", "ABP-123", Marks{}},
+		{"ABP-123-4K.mp4", "ABP-123", Marks{FourK: true}},
+		{"ABP-123-UC-4K.mp4", "ABP-123", Marks{Chinese: true, Uncensored: true, FourK: true}},
 	} {
 		if got := ParseMarks(test.name, test.code); got != test.want {
 			t.Errorf("ParseMarks(%q) = %+v, want %+v", test.name, got, test.want)
@@ -62,6 +64,19 @@ func TestVideoName(t *testing.T) {
 	} {
 		if got := VideoName("pred-709", test.chinese, test.part, test.parts, ".MP4"); got != test.want {
 			t.Errorf("VideoName = %q, want %q", got, test.want)
+		}
+	}
+	for _, test := range []struct {
+		marks Marks
+		want  string
+	}{
+		{Marks{Chinese: true, Uncensored: true}, "PRED-709-UC.mp4"},
+		{Marks{Uncensored: true}, "PRED-709-U.mp4"},
+		{Marks{Chinese: true, FourK: true}, "PRED-709-C-4K.mp4"},
+		{Marks{Chinese: true, Uncensored: true, FourK: true}, "PRED-709-UC-4K.mp4"},
+	} {
+		if got := VideoNameWithMarks("pred-709", test.marks, 1, 1, ".mp4"); got != test.want {
+			t.Errorf("VideoNameWithMarks(%+v) = %q, want %q", test.marks, got, test.want)
 		}
 	}
 }

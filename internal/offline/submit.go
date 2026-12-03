@@ -16,15 +16,19 @@ import (
 // terminal task with confirmed absent video content is removed, never files.
 // The caller holds the account/hash lock, never the shared Pan state lock.
 func (service *Service) submit(ctx context.Context, sess drive.Session, hash string) (pan.OfflineTask, error) {
+	return service.submitURL(ctx, sess, "magnet:?xt=urn:btih:"+hash, hash)
+}
+
+func (service *Service) submitURL(ctx context.Context, sess drive.Session, uri string, hashes ...string) (pan.OfflineTask, error) {
 	inbox := service.inbox(ctx)
-	infoHash, err := sess.AddOffline(ctx, "magnet:?xt=urn:btih:"+hash, inbox)
+	infoHash, err := sess.AddOffline(ctx, uri, inbox)
 	if err == nil {
 		return pan.OfflineTask{Hash: infoHash}, nil
 	}
 	if !errors.Is(err, pan.ErrOfflineExists) {
 		return pan.OfflineTask{}, err
 	}
-	remote, err := service.findRemoteTask(ctx, sess, hash)
+	remote, err := service.findRemoteTaskAny(ctx, sess, hashes...)
 	if err != nil {
 		return pan.OfflineTask{}, err
 	}
@@ -54,12 +58,16 @@ func (service *Service) submit(ctx context.Context, sess drive.Session, hash str
 	if err := sess.RemoveOffline(ctx, remote.Hash); err != nil {
 		return pan.OfflineTask{}, fmt.Errorf("remove stale 115 task history: %w", err)
 	}
-	infoHash, err = sess.AddOffline(ctx, "magnet:?xt=urn:btih:"+hash, inbox)
+	infoHash, err = sess.AddOffline(ctx, uri, inbox)
 	return pan.OfflineTask{Hash: infoHash}, err
 }
 
 func (service *Service) findRemoteTask(ctx context.Context, sess drive.Session, hash string) (pan.OfflineTask, error) {
-	remote, found, err := service.lookupRemoteTask(ctx, sess, hash)
+	return service.findRemoteTaskAny(ctx, sess, hash)
+}
+
+func (service *Service) findRemoteTaskAny(ctx context.Context, sess drive.Session, hashes ...string) (pan.OfflineTask, error) {
+	remote, found, err := service.lookupRemoteTaskAny(ctx, sess, hashes...)
 	if err != nil {
 		return pan.OfflineTask{}, err
 	}
@@ -70,14 +78,20 @@ func (service *Service) findRemoteTask(ctx context.Context, sess drive.Session, 
 }
 
 func (service *Service) lookupRemoteTask(ctx context.Context, sess drive.Session, hash string) (pan.OfflineTask, bool, error) {
+	return service.lookupRemoteTaskAny(ctx, sess, hash)
+}
+
+func (service *Service) lookupRemoteTaskAny(ctx context.Context, sess drive.Session, hashes ...string) (pan.OfflineTask, bool, error) {
 	var found *pan.OfflineTask
 	err := drive.WalkOfflinePages(ctx, func(page int) (pan.OfflinePage, error) {
 		return sess.OfflineTasks(ctx, page)
 	}, func(remote pan.OfflinePage) (bool, error) {
 		for _, download := range remote.Tasks {
-			if strings.EqualFold(download.Hash, hash) {
-				found = &download
-				return false, nil
+			for _, hash := range hashes {
+				if hash != "" && strings.EqualFold(download.Hash, hash) {
+					found = &download
+					return false, nil
+				}
 			}
 		}
 		return true, nil

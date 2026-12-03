@@ -6,7 +6,7 @@ import {
   type QueryClient
 } from '@tanstack/react-query'
 
-import { apiGet, apiPost } from '@/api/client'
+import { apiDelete, apiGet, apiPost } from '@/api/client'
 import type { DiscoverMovieDetail } from '@/api/discover'
 import { movieStateKeys } from '@/api/movie-states'
 import { refreshQueries } from '@/api/query-refresh'
@@ -178,6 +178,17 @@ export function useRescrapeLibraryMovie(id: number) {
       cacheScanTask(queryClient, task, previous)
       return refreshQueries(queryClient, libraryKeys.all, taskKeys.all, movieStateKeys.all)
     }
+  })
+}
+
+export function useDeleteLibraryMovie() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, deleteCloud }: { id: number; deleteCloud: boolean }) =>
+      apiDelete<{ deleted: boolean }>(
+        `/api/library/movies/${id}${deleteCloud ? '?delete_cloud=true' : ''}`
+      ),
+    onSuccess: () => refreshQueries(queryClient, libraryKeys.all, movieStateKeys.all)
   })
 }
 

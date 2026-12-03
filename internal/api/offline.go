@@ -59,3 +59,25 @@ func offlineAddHandler(offline OfflineManager) gin.HandlerFunc {
 		accepted(c, submission, err)
 	}
 }
+
+type manualOfflineSubmitter interface {
+	SubmitManualURLs(context.Context, []string) ([]offline.ManualResult, error)
+}
+
+func offlineManualHandler(manager OfflineManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		submitter, ok := manager.(manualOfflineSubmitter)
+		if !ok {
+			c.Error(domain.E(domain.KindNotFound, "不支持手动离线提交", nil))
+			return
+		}
+		input, ok := bindJSON[struct {
+			URLs []string `json:"urls" binding:"required,min=1,max=50"`
+		}](c)
+		if !ok {
+			return
+		}
+		results, err := submitter.SubmitManualURLs(c.Request.Context(), input.URLs)
+		respond(c, gin.H{"results": results}, err)
+	}
+}

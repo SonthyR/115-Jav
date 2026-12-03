@@ -7,6 +7,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AppearanceSection } from '@/features/settings/appearance-section'
+import { BridgeSection } from '@/features/settings/bridge-section'
 import { DataSection } from '@/features/settings/data-section'
 import { EmbySection } from '@/features/settings/emby-section'
 import { JavDBSection } from '@/features/settings/javdb-section'
@@ -36,6 +37,7 @@ const tabs = [
     label: '订阅',
     sections: [<SubscriptionSection key="subscription" />]
   },
+  { id: 'bridge', label: '油猴插件', sections: [<BridgeSection key="bridge" />] },
   { id: 'network', label: '网络', sections: [<NetworkSection key="network" />] },
   {
     id: 'general',

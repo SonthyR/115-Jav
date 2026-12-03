@@ -136,3 +136,44 @@ func (s *Service) Retry(ctx context.Context, name, code string) (Entry, error) {
 	}
 	return Entry{}, domain.E(domain.KindNotFound, "失败目录里已经没有「"+name+"」", nil)
 }
+
+// DeleteFailed moves a failed release from the failed folder into the 115 recycle bin.
+func (s *Service) DeleteFailed(ctx context.Context, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return domain.E(domain.KindInvalid, "请指定要删除的项目", nil)
+	}
+	cfg, err := s.Config(ctx)
+	if err != nil {
+		return err
+	}
+	s.running.Lock()
+	defer s.running.Unlock()
+	files, err := s.open(ctx)
+	if err != nil {
+		return err
+	}
+	for _, rule := range cfg.Rules {
+		if rule.Failed.ID == "" {
+			continue
+		}
+		children, err := files.Entries(ctx, rule.Failed.ID)
+		if err != nil {
+			return err
+		}
+		index := slices.IndexFunc(children, func(entry pan.File) bool { return entry.Name == name })
+		if index < 0 {
+			continue
+		}
+		target := children[index]
+		if err := files.Delete(ctx, []string{target.ID}, rule.Failed.ID); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		delete(s.failed, target.ID)
+		s.mu.Unlock()
+		s.record(ctx, Entry{Source: name, Status: "info", Detail: "已从失败目录移入 115 回收站"})
+		return nil
+	}
+	return domain.E(domain.KindNotFound, "失败目录里已经没有「"+name+"」", nil)
+}
