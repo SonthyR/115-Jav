@@ -12,6 +12,7 @@ import { notifyScanTask } from '@/features/tasks/task-toast'
 
 vi.mock('@/api/library', () => ({
   useRescrapeLibraryMovie: vi.fn(),
+  useDeleteLibraryMovie: () => ({ isPending: false, mutate: vi.fn(), reset: vi.fn() }),
   useStartLibraryScan: vi.fn()
 }))
 vi.mock('sonner', () => ({

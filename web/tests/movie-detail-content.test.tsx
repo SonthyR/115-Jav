@@ -22,7 +22,8 @@ vi.mock('@/api/browse-history', () => ({ useRecordMovieView: vi.fn() }))
 vi.mock('@/api/auth', () => ({ useLite: () => false }))
 vi.mock('@/api/library', () => ({
   useLibraryMovie: vi.fn(),
-  useRescrapeLibraryMovie: () => ({ isPending: false, mutate: vi.fn() })
+  useRescrapeLibraryMovie: () => ({ isPending: false, mutate: vi.fn() }),
+  useDeleteLibraryMovie: () => ({ isPending: false, mutate: vi.fn(), reset: vi.fn() })
 }))
 vi.mock('@/api/collections', () => ({
   useCollections: () => ({ data: [] }),
