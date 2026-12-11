@@ -10,20 +10,32 @@ import (
 )
 
 const (
-	appVersion       = "1.9.28"
-	appVersionNumber = "10928"
-	userAgent        = "Dart/3.4 (dart:io)"
+	appVersion       = "official"
+	appVersionNumber = "1.9.43"
+	userAgent        = "Dart/3.14 (dart:io)"
 	defaultLanguage  = "zh-TW"
 	defaultTimeout   = 20 * time.Second
 	defaultRate      = 2.0
 	defaultBurst     = 1
 )
 
-// Credentials is a JavDB account used to sign in automatically.
+// Credentials is a JavDB account and optional persisted bearer token.
 type Credentials struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	Token    string `json:"token,omitempty"`
 }
+
+// Captcha is a one-time login challenge returned by POST /api/v1/auth/captcha.
+type Captcha struct {
+	CaptchaKey string `json:"captcha_key"`
+	Image      string `json:"image"`
+	ExpiresIn  int    `json:"expires_in"`
+}
+
+// ErrCaptchaRequired is returned when a configured account has no usable token
+// or its token was rejected and a fresh captcha login is required.
+var ErrCaptchaRequired = domain.E(domain.KindUnauthorized, "JavDB 登录已失效，请在「设置 → JavDB 账号」输入验证码重新登录", nil)
 
 // Options configures the JavDB App API client.
 type Options struct {
@@ -91,10 +103,15 @@ func (e *APIError) PublicMessage() string {
 // or no longer valid.
 var authActions = map[string]bool{
 	"JWTVerificationError": true,
+	"JWTExpired":           true,
+	"JWTInvalid":           true,
 	"Unauthorized":         true,
 	"LoginRequired":        true,
+	"AuthRequired":         true,
+	"AuthenticationFailed": true,
 	"TokenInvalid":         true,
 	"TokenExpired":         true,
+	"InvalidToken":         true,
 }
 
 func authRequired(err error) bool {

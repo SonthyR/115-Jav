@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -135,52 +134,75 @@ func TestNewDoesNotRetainCredentialsInOptions(t *testing.T) {
 	}
 }
 
-type renewingTransport struct {
-	calls  []string
-	tokens []string
+type captchaTransport struct {
+	method string
+	path   string
+	params url.Values
 }
 
-func (transport *renewingTransport) request(
+func (transport *captchaTransport) request(
 	_ context.Context,
 	method string,
 	path string,
-	_ url.Values,
+	params url.Values,
 	destination any,
-	token string,
+	_ string,
 ) error {
-	transport.calls = append(transport.calls, method+" "+path)
-	transport.tokens = append(transport.tokens, token)
-	if path == "/api/v1/sessions" {
-		destination.(*wireSessionData).Token = "fresh-token"
-		return nil
-	}
-	if len(transport.calls) == 1 {
-		return &APIError{Action: "JWTVerificationError", Message: "token expired"}
+	transport.method, transport.path, transport.params = method, path, params
+	switch target := destination.(type) {
+	case *Captcha:
+		target.CaptchaKey = "key-1"
+		target.Image = "R0lGODlh"
+		target.ExpiresIn = 300
+	case *wireSessionData:
+		target.Token = "captcha-token"
 	}
 	return nil
 }
 
-func (*renewingTransport) closeIdleConnections() {}
+func (*captchaTransport) closeIdleConnections() {}
 
-func TestClientRenewsRejectedTokenWithStoredCredentials(t *testing.T) {
-	transport := &renewingTransport{}
+func TestClientFetchCaptchaAndLoginWithCaptcha(t *testing.T) {
+	transport := &captchaTransport{}
+	client := clientWithTransport(transport)
+
+	captcha, err := client.FetchCaptcha(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captcha.CaptchaKey != "key-1" || captcha.Image != "R0lGODlh" || captcha.ExpiresIn != 300 {
+		t.Fatalf("captcha = %+v", captcha)
+	}
+	if transport.method != http.MethodPost || transport.path != "/api/v1/auth/captcha" {
+		t.Fatalf("captcha request = %s %s", transport.method, transport.path)
+	}
+
+	if err := client.LoginWithCaptcha(t.Context(), " alice ", "secret", captcha.CaptchaKey, " 1234 "); err != nil {
+		t.Fatal(err)
+	}
+	if !client.LoggedIn() || client.Token() != "captcha-token" || client.Username() != "alice" {
+		t.Fatalf("login state: loggedIn=%t token=%q username=%q", client.LoggedIn(), client.Token(), client.Username())
+	}
+	if transport.params.Get("captcha_key") != "key-1" || transport.params.Get("captcha") != "1234" {
+		t.Fatalf("login params = %v", transport.params)
+	}
+}
+
+func TestClientRejectedTokenRequiresCaptchaLogin(t *testing.T) {
+	transport := &stubTransport{err: &APIError{Action: "JWTVerificationError", Message: "token expired"}}
 	client := clientWithTransport(transport)
 	client.username, client.password = "alice", "secret"
 	client.token = "stale-token"
 
-	if err := client.getJSON(t.Context(), "/api/v2/search", nil, nil); err != nil {
-		t.Fatal(err)
+	err := client.getJSON(t.Context(), "/api/v2/search", nil, nil)
+	if !errors.Is(err, ErrCaptchaRequired) {
+		t.Fatalf("error = %v, want ErrCaptchaRequired", err)
 	}
-	want := []string{"GET /api/v2/search", "POST /api/v1/sessions", "GET /api/v2/search"}
-	if !slices.Equal(transport.calls, want) {
-		t.Fatalf("calls = %v, want %v", transport.calls, want)
+	if transport.calls != 1 {
+		t.Fatalf("calls = %d, want 1", transport.calls)
 	}
-	wantTokens := []string{"stale-token", "", "fresh-token"}
-	if !slices.Equal(transport.tokens, wantTokens) {
-		t.Fatalf("tokens = %v, want %v", transport.tokens, wantTokens)
-	}
-	if client.Token() != "fresh-token" {
-		t.Fatalf("token = %q", client.Token())
+	if client.Token() != "" || client.LoggedIn() {
+		t.Fatalf("rejected token should be cleared, got %q", client.Token())
 	}
 }
 
@@ -234,67 +256,18 @@ func TestClientReplaysWithTokenRenewedByAnotherRequest(t *testing.T) {
 	}
 }
 
-type loginGateTransport struct {
-	loginStarted chan<- struct{}
-	release      <-chan struct{}
-	mu           sync.Mutex
-	logins       int
-	tokens       []string
-}
-
-func (transport *loginGateTransport) request(
-	_ context.Context,
-	_ string,
-	path string,
-	_ url.Values,
-	destination any,
-	token string,
-) error {
-	if path == "/api/v1/sessions" {
-		transport.mu.Lock()
-		transport.logins++
-		transport.mu.Unlock()
-		select {
-		case transport.loginStarted <- struct{}{}:
-		default:
-		}
-		<-transport.release
-		destination.(*wireSessionData).Token = "token-1"
-		return nil
-	}
-	transport.mu.Lock()
-	transport.tokens = append(transport.tokens, token)
-	transport.mu.Unlock()
-	return nil
-}
-
-func (*loginGateTransport) closeIdleConnections() {}
-
-func TestClientDeduplicatesConcurrentFirstLogin(t *testing.T) {
-	loginStarted := make(chan struct{}, 2)
-	release := make(chan struct{})
-	transport := &loginGateTransport{loginStarted: loginStarted, release: release}
-	client := clientWithTransport(transport)
-	client.username, client.password = "alice", "secret"
-
-	first := make(chan error, 1)
-	go func() { first <- client.getJSON(t.Context(), "/first", nil, nil) }()
-	<-loginStarted
-	second := make(chan error, 1)
-	go func() { second <- client.getJSON(t.Context(), "/second", nil, nil) }()
-	time.Sleep(10 * time.Millisecond)
-	close(release)
-	if err := <-first; err != nil {
+func TestNewRestoresPersistedToken(t *testing.T) {
+	client, err := New(Options{
+		DeviceUUID:  "00000000-0000-4000-8000-000000000000",
+		Credentials: Credentials{Username: "alice", Password: "secret", Token: "persisted-token"},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := <-second; err != nil {
-		t.Fatal(err)
-	}
-	transport.mu.Lock()
-	logins := transport.logins
-	transport.mu.Unlock()
-	if logins != 1 {
-		t.Fatalf("logins = %d, want 1", logins)
+	defer client.Close()
+
+	if !client.LoggedIn() || client.Token() != "persisted-token" {
+		t.Fatalf("loggedIn=%t token=%q", client.LoggedIn(), client.Token())
 	}
 }
 
@@ -311,16 +284,19 @@ func TestClientDoesNotRetryAuthErrorsWithoutCredentials(t *testing.T) {
 	}
 }
 
-func TestClientLogsInBeforeRequestsAndSendsBearerToken(t *testing.T) {
+func TestClientLogsInWithCaptchaAndSendsBearerToken(t *testing.T) {
 	var requests []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests = append(requests, r.Method+" "+r.URL.Path+" authorization="+r.Header.Get("authorization"))
 		switch r.URL.Path {
+		case "/api/v1/auth/captcha":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"captcha_key":"key-1","image":"R0lGODlh","expires_in":300}}`))
 		case "/api/v1/sessions":
 			if err := r.ParseForm(); err != nil {
 				t.Errorf("parse login form: %v", err)
 			}
-			if r.Form.Get("username") != "alice" || r.Form.Get("password") != "secret" {
+			if r.Form.Get("username") != "alice" || r.Form.Get("password") != "secret" ||
+				r.Form.Get("captcha_key") != "key-1" || r.Form.Get("captcha") != "1234" {
 				t.Errorf("login form = %v", r.Form)
 			}
 			_, _ = w.Write([]byte(`{"success":true,"data":{"access_token":"token-1"}}`))
@@ -337,19 +313,26 @@ func TestClientLogsInBeforeRequestsAndSendsBearerToken(t *testing.T) {
 	defer server.Close()
 
 	client, err := New(Options{
-		DeviceUUID:  "00000000-0000-4000-8000-000000000000",
-		CachedHost:  server.URL,
-		Credentials: Credentials{Username: "alice", Password: "secret"},
+		DeviceUUID: "00000000-0000-4000-8000-000000000000",
+		CachedHost: server.URL,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close()
 
+	captcha, err := client.FetchCaptcha(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.LoginWithCaptcha(t.Context(), "alice", "secret", captcha.CaptchaKey, "1234"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := client.Search(t.Context(), "ABP-123", domain.SearchOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
+		"POST /api/v1/auth/captcha authorization=",
 		"POST /api/v1/sessions authorization=",
 		"GET /api/v2/search authorization=Bearer token-1",
 	}

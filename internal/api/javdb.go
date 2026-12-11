@@ -5,17 +5,21 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ppxb/miyabi/internal/catalogue"
+	"github.com/ppxb/miyabi/internal/javdb"
 )
 
 // JavDBAccountManager reads and updates the JavDB login used by the catalogue.
 type JavDBAccountManager interface {
 	JavDBAccount(context.Context) (catalogue.JavDBAccount, error)
-	UpdateJavDBAccount(context.Context, string, string) error
+	FetchJavDBCaptcha(context.Context) (javdb.Captcha, error)
+	UpdateJavDBAccount(context.Context, string, string, string, string) error
 }
 
 type javdbAccountInput struct {
-	Username string `json:"username" binding:"required"`
-	Password string `json:"password" binding:"required"`
+	Username   string `json:"username" binding:"required"`
+	Password   string `json:"password" binding:"required"`
+	CaptchaKey string `json:"captcha_key" binding:"required"`
+	Captcha    string `json:"captcha" binding:"required"`
 }
 
 func javdbAccountHandler(manager JavDBAccountManager) gin.HandlerFunc {
@@ -25,13 +29,26 @@ func javdbAccountHandler(manager JavDBAccountManager) gin.HandlerFunc {
 	}
 }
 
+func javdbCaptchaHandler(manager JavDBAccountManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		captcha, err := manager.FetchJavDBCaptcha(c.Request.Context())
+		respond(c, captcha, err)
+	}
+}
+
 func javdbAccountUpdateHandler(manager JavDBAccountManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		input, ok := bindJSON[javdbAccountInput](c)
 		if !ok {
 			return
 		}
-		if err := manager.UpdateJavDBAccount(c.Request.Context(), input.Username, input.Password); err != nil {
+		if err := manager.UpdateJavDBAccount(
+			c.Request.Context(),
+			input.Username,
+			input.Password,
+			input.CaptchaKey,
+			input.Captcha,
+		); err != nil {
 			c.Error(err)
 			return
 		}

@@ -14,9 +14,17 @@ export type JavDBAccount = {
   username: string
 }
 
+export type JavDBCaptcha = {
+  captcha_key: string
+  image: string
+  expires_in: number
+}
+
 export type JavDBCredentials = {
   username: string
   password: string
+  captcha_key: string
+  captcha: string
 }
 
 export const javdbKeys = {
@@ -28,6 +36,12 @@ export function useJavDBAccount() {
     queryKey: javdbKeys.account,
     queryFn: ({ signal }) => apiGet<JavDBAccount>('/api/settings/javdb', undefined, signal),
     staleTime: 15_000
+  })
+}
+
+export function useJavDBCaptcha() {
+  return useMutation({
+    mutationFn: () => apiPost<JavDBCaptcha>('/api/settings/javdb/captcha')
   })
 }
 

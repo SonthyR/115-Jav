@@ -155,6 +155,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	settingsAPI.GET("/subscription", subscriptionSettingsGetHandler(deps.Monitor))
 	settingsAPI.PUT("/subscription", subscriptionSettingsUpdateHandler(deps.Monitor))
 	settingsAPI.GET("/javdb", javdbAccountHandler(deps.JavDB))
+	settingsAPI.POST("/javdb/captcha", javdbCaptchaHandler(deps.JavDB))
 	settingsAPI.POST("/javdb", javdbAccountUpdateHandler(deps.JavDB))
 	if deps.Bridge != nil {
 		settingsAPI.GET("/bridge", bridgeSettingsHandler(deps.Bridge, deps.PublicURL))

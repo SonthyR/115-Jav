@@ -260,8 +260,14 @@ func (s *stubProviderWithMagnets) ResolveMovieID(context.Context, string) (strin
 func (s *stubProviderWithMagnets) Route() (javdb.RouteStatus, bool) {
 	return javdb.RouteStatus{}, false
 }
-func (s *stubProviderWithMagnets) Login(context.Context, string, string) error { return nil }
-func (s *stubProviderWithMagnets) LoggedIn() bool                              { return false }
+func (s *stubProviderWithMagnets) FetchCaptcha(context.Context) (javdb.Captcha, error) {
+	return javdb.Captcha{}, nil
+}
+func (s *stubProviderWithMagnets) LoginWithCaptcha(context.Context, string, string, string, string) error {
+	return nil
+}
+func (s *stubProviderWithMagnets) LoggedIn() bool { return false }
+func (s *stubProviderWithMagnets) Token() string  { return "" }
 func (s *stubProviderWithMagnets) Username() string                            { return "" }
 func (s *stubProviderWithMagnets) Name() string                                { return "javdb" }
 func (s *stubProviderWithMagnets) Find(ctx context.Context, ref domain.MovieRef) ([]domain.Magnet, error) {

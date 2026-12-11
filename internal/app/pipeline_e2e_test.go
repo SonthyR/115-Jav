@@ -289,9 +289,15 @@ func (catalogue *fakeCatalogue) ResolveMovieID(_ context.Context, code string) (
 
 func (catalogue *fakeCatalogue) Route() (javdb.RouteStatus, bool) { return javdb.RouteStatus{}, false }
 
-func (catalogue *fakeCatalogue) Login(context.Context, string, string) error { return nil }
-func (catalogue *fakeCatalogue) LoggedIn() bool                              { return false }
-func (catalogue *fakeCatalogue) Username() string                            { return "" }
+func (catalogue *fakeCatalogue) FetchCaptcha(context.Context) (javdb.Captcha, error) {
+	return javdb.Captcha{}, nil
+}
+func (catalogue *fakeCatalogue) LoginWithCaptcha(context.Context, string, string, string, string) error {
+	return nil
+}
+func (catalogue *fakeCatalogue) LoggedIn() bool   { return false }
+func (catalogue *fakeCatalogue) Token() string    { return "" }
+func (catalogue *fakeCatalogue) Username() string { return "" }
 
 func fixtureJPEG(t testing.TB, width, height int) []byte {
 	t.Helper()

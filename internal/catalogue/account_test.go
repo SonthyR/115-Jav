@@ -12,24 +12,39 @@ import (
 
 type accountProvider struct {
 	stubProviderWithMagnets
-	username string
-	password string
-	loggedIn bool
-	loginErr error
+	username   string
+	password   string
+	captchaKey string
+	captcha    string
+	token      string
+	loggedIn   bool
+	loginErr   error
+	captchaRes javdb.Captcha
+	captchaErr error
 }
 
-func (provider *accountProvider) Login(_ context.Context, username, password string) error {
+func (provider *accountProvider) FetchCaptcha(context.Context) (javdb.Captcha, error) {
+	if provider.captchaErr != nil {
+		return javdb.Captcha{}, provider.captchaErr
+	}
+	return provider.captchaRes, nil
+}
+
+func (provider *accountProvider) LoginWithCaptcha(_ context.Context, username, password, captchaKey, captcha string) error {
 	if provider.loginErr != nil {
 		return provider.loginErr
 	}
-	provider.username, provider.password, provider.loggedIn = username, password, true
+	provider.username, provider.password = username, password
+	provider.captchaKey, provider.captcha = captchaKey, captcha
+	provider.token, provider.loggedIn = "tok-saved", true
 	return nil
 }
 
 func (provider *accountProvider) LoggedIn() bool   { return provider.loggedIn }
+func (provider *accountProvider) Token() string    { return provider.token }
 func (provider *accountProvider) Username() string { return provider.username }
 
-func TestUpdateJavDBAccountPersistsCredentials(t *testing.T) {
+func TestUpdateJavDBAccountPersistsCredentialsAndToken(t *testing.T) {
 	store, err := database.Open(t.Context(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -43,18 +58,18 @@ func TestUpdateJavDBAccountPersistsCredentials(t *testing.T) {
 	}
 	defer service.Close()
 
-	if err := service.UpdateJavDBAccount(t.Context(), " alice ", "secret"); err != nil {
+	if err := service.UpdateJavDBAccount(t.Context(), " alice ", "secret", "key-1", "1234"); err != nil {
 		t.Fatal(err)
 	}
 	account, err := service.JavDBAccount(t.Context())
 	if err != nil || !account.Configured || !account.LoggedIn || account.Username != "alice" {
 		t.Fatalf("account = %+v, error = %v", account, err)
 	}
-	if provider.username != "alice" || provider.password != "secret" {
-		t.Fatalf("login credentials = %q / %q", provider.username, provider.password)
+	if provider.username != "alice" || provider.password != "secret" || provider.captchaKey != "key-1" || provider.captcha != "1234" {
+		t.Fatalf("login args = %q / %q / %q / %q", provider.username, provider.password, provider.captchaKey, provider.captcha)
 	}
 	stored, found, err := database.LoadSetting[javdb.Credentials](t.Context(), store.Client, javdbAccountSetting)
-	if err != nil || !found || stored.Username != "alice" || stored.Password != "secret" {
+	if err != nil || !found || stored.Username != "alice" || stored.Password != "secret" || stored.Token != "tok-saved" {
 		t.Fatalf("stored account = %+v, found = %t, error = %v", stored, found, err)
 	}
 }
@@ -83,7 +98,7 @@ func TestUpdateJavDBAccountRejectsInvalidCredentials(t *testing.T) {
 			}
 			defer service.Close()
 
-			err = service.UpdateJavDBAccount(t.Context(), "alice", "wrong")
+			err = service.UpdateJavDBAccount(t.Context(), "alice", "wrong", "key-1", "1234")
 			if err == nil || !domain.IsKind(err, domain.KindInvalid) {
 				t.Fatalf("error = %v, want an invalid credentials error", err)
 			}
@@ -97,6 +112,30 @@ func TestUpdateJavDBAccountRejectsInvalidCredentials(t *testing.T) {
 				t.Fatalf("rejected credentials were stored: found = %t, error = %v", found, err)
 			}
 		})
+	}
+}
+
+func TestUpdateJavDBAccountSurfacesAPIErrorMessage(t *testing.T) {
+	store, err := database.Open(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	apiErr := &javdb.APIError{Action: "CaptchaInvalid", Message: "驗證碼錯誤"}
+	provider := &accountProvider{loginErr: apiErr}
+	service, err := NewWithClients(t.Context(), store.Client, provider, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+
+	err = service.UpdateJavDBAccount(t.Context(), "alice", "secret", "key-1", "0000")
+	if err == nil || !domain.IsKind(err, domain.KindInvalid) {
+		t.Fatalf("error = %v, want invalid error", err)
+	}
+	if got := domain.PublicMessage(err); got != "JavDB 返回了错误：驗證碼錯誤" {
+		t.Fatalf("public message = %q", got)
 	}
 }
 
@@ -115,7 +154,7 @@ func TestUpdateJavDBAccountReportsLoginOutage(t *testing.T) {
 	}
 	defer service.Close()
 
-	err = service.UpdateJavDBAccount(t.Context(), "alice", "secret")
+	err = service.UpdateJavDBAccount(t.Context(), "alice", "secret", "key-1", "1234")
 	if err == nil || !domain.IsKind(err, domain.KindUpstream) {
 		t.Fatalf("error = %v, want an upstream error", err)
 	}
@@ -134,7 +173,7 @@ func TestNewRestoresJavDBAccountOverEnvironmentDefaults(t *testing.T) {
 	}
 	defer store.Close()
 
-	stored := javdb.Credentials{Username: "stored", Password: "stored-secret"}
+	stored := javdb.Credentials{Username: "stored", Password: "stored-secret", Token: "persisted-token"}
 	if err := database.SaveSetting(t.Context(), store.Client, javdbAccountSetting, stored); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +184,7 @@ func TestNewRestoresJavDBAccountOverEnvironmentDefaults(t *testing.T) {
 	defer service.Close()
 
 	account, err := service.JavDBAccount(t.Context())
-	if err != nil || !account.Configured || account.LoggedIn || account.Username != "stored" {
+	if err != nil || !account.Configured || !account.LoggedIn || account.Username != "stored" {
 		t.Fatalf("account = %+v, error = %v", account, err)
 	}
 }

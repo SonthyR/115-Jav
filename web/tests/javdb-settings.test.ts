@@ -12,7 +12,12 @@ test('JavDB login posts the credentials and caches the returned account', async 
   const fetchMock = vi.fn(() => Promise.resolve(Response.json(account)))
   vi.stubGlobal('fetch', fetchMock)
 
-  const result = await mutation.execute({ username: 'alice', password: 'secret' })
+  const result = await mutation.execute({
+    username: 'alice',
+    password: 'secret',
+    captcha_key: 'key-1',
+    captcha: '1234'
+  })
 
   assert.deepEqual(result, account)
   assert.deepEqual(client.getQueryData(javdbKeys.account), account)
@@ -22,6 +27,8 @@ test('JavDB login posts the credentials and caches the returned account', async 
   assert.equal(init.method, 'POST')
   assert.deepEqual(JSON.parse(String(init.body)), {
     username: 'alice',
-    password: 'secret'
+    password: 'secret',
+    captcha_key: 'key-1',
+    captcha: '1234'
   })
 })

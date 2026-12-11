@@ -2,6 +2,8 @@ package javdb
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/go-resty/resty/v2"
 	"github.com/google/uuid"
+	"github.com/ppxb/miyabi/internal/domain"
 	"github.com/ppxb/miyabi/internal/netx"
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/time/rate"
@@ -39,11 +42,12 @@ type Client struct {
 	limiter       *rate.Limiter
 	cooldownMu    sync.Mutex
 	cooldownUntil time.Time
-	authMu        sync.RWMutex
-	loginMu       sync.Mutex
-	username      string
-	password      string
-	token         string
+	authMu         sync.RWMutex
+	loginMu        sync.Mutex
+	username       string
+	password       string
+	token          string
+	tokenExpiresAt time.Time
 	media         *resty.Client
 	mediaSlots    chan struct{}
 	current       atomic.Pointer[routeState]
@@ -71,8 +75,14 @@ func New(options Options) (*Client, error) {
 	}
 	username := strings.TrimSpace(options.Credentials.Username)
 	password := options.Credentials.Password
+	token := strings.TrimSpace(options.Credentials.Token)
 	if (username == "") != (password == "") {
 		return nil, errors.New("JavDB username and password must be configured together")
+	}
+	expiresAt := tokenExpiry(token)
+	if token != "" && !expiresAt.IsZero() && !time.Now().Before(expiresAt) {
+		token = ""
+		expiresAt = time.Time{}
 	}
 	options.Credentials = Credentials{}
 
@@ -82,15 +92,17 @@ func New(options Options) (*Client, error) {
 	}
 	routeContext, stopRoutes := context.WithCancel(context.Background())
 	client := &Client{
-		options:      options,
-		limiter:      rate.NewLimiter(defaultRate, defaultBurst),
-		username:     username,
-		password:     password,
-		media:        newMediaClient(options),
-		mediaSlots:   make(chan struct{}, maxMediaFetches),
-		routeContext: routeContext,
-		stopRoutes:   stopRoutes,
-		fingerprint:  fingerprint,
+		options:        options,
+		limiter:        rate.NewLimiter(defaultRate, defaultBurst),
+		username:       username,
+		password:       password,
+		token:          token,
+		tokenExpiresAt: expiresAt,
+		media:          newMediaClient(options),
+		mediaSlots:     make(chan struct{}, maxMediaFetches),
+		routeContext:   routeContext,
+		stopRoutes:     stopRoutes,
+		fingerprint:    fingerprint,
 	}
 	client.selector = client.selectAndInstall
 	if options.Proxy != nil {
@@ -123,8 +135,19 @@ func NewDeviceUUID() (string, error) {
 	return id.String(), nil
 }
 
-// Login signs in and keeps the returned token for later requests. The
-// credentials stay in memory so an expired token can be renewed.
+// FetchCaptcha requests a one-time graphic captcha challenge for login.
+func (c *Client) FetchCaptcha(ctx context.Context) (Captcha, error) {
+	var data Captcha
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/auth/captcha", nil, &data, false); err != nil {
+		return Captcha{}, err
+	}
+	if data.CaptchaKey == "" || data.Image == "" {
+		return Captcha{}, errors.New("JavDB captcha response missing captcha_key or image")
+	}
+	return data, nil
+}
+
+// Login signs in without a captcha challenge (kept for tests).
 func (c *Client) Login(ctx context.Context, username, password string) error {
 	username = strings.TrimSpace(username)
 	if username == "" || password == "" {
@@ -133,16 +156,41 @@ func (c *Client) Login(ctx context.Context, username, password string) error {
 
 	c.loginMu.Lock()
 	defer c.loginMu.Unlock()
-	return c.loginLocked(ctx, username, password)
+	return c.loginLocked(ctx, username, password, "", "")
+}
+
+// LoginWithCaptcha signs in with credentials plus a captcha challenge and stores
+// the returned bearer token for later requests.
+func (c *Client) LoginWithCaptcha(ctx context.Context, username, password, captchaKey, captcha string) error {
+	username = strings.TrimSpace(username)
+	captchaKey = strings.TrimSpace(captchaKey)
+	captcha = strings.TrimSpace(captcha)
+	if username == "" || password == "" {
+		return domain.E(domain.KindInvalid, "JavDB 用户名和密码不能为空", nil)
+	}
+	if captchaKey == "" || captcha == "" {
+		return domain.E(domain.KindInvalid, "请输入图形验证码", nil)
+	}
+
+	c.loginMu.Lock()
+	defer c.loginMu.Unlock()
+	return c.loginLocked(ctx, username, password, captchaKey, captcha)
 }
 
 // loginLocked performs one session request and stores its token; loginMu must be held.
-func (c *Client) loginLocked(ctx context.Context, username, password string) error {
-	var data wireSessionData
-	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/sessions", url.Values{
+func (c *Client) loginLocked(ctx context.Context, username, password, captchaKey, captcha string) error {
+	fields := url.Values{
 		"username": {username},
 		"password": {password},
-	}, &data, false); err != nil {
+	}
+	if captchaKey != "" {
+		fields.Set("captcha_key", captchaKey)
+	}
+	if captcha != "" {
+		fields.Set("captcha", captcha)
+	}
+	var data wireSessionData
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/sessions", fields, &data, false); err != nil {
 		return err
 	}
 	token := data.Token
@@ -155,6 +203,7 @@ func (c *Client) loginLocked(ctx context.Context, username, password string) err
 
 	c.authMu.Lock()
 	c.username, c.password, c.token = username, password, token
+	c.tokenExpiresAt = tokenExpiry(token)
 	c.authMu.Unlock()
 	return nil
 }
@@ -166,13 +215,19 @@ func (c *Client) Username() string {
 	return c.username
 }
 
-// LoggedIn reports whether a bearer token is available.
+// LoggedIn reports whether a usable bearer token is available.
 func (c *Client) LoggedIn() bool { return c.Token() != "" }
 
-// Token returns the current bearer token.
+// Token returns the current bearer token if it has not expired.
 func (c *Client) Token() string {
 	c.authMu.RLock()
 	defer c.authMu.RUnlock()
+	if c.token == "" {
+		return ""
+	}
+	if !c.tokenExpiresAt.IsZero() && !time.Now().Before(c.tokenExpiresAt) {
+		return ""
+	}
 	return c.token
 }
 
@@ -182,47 +237,34 @@ func (c *Client) credentials() (string, string) {
 	return c.username, c.password
 }
 
-func (c *Client) clearToken() {
+func (c *Client) invalidateToken(failed string) {
+	if failed == "" {
+		return
+	}
 	c.authMu.Lock()
-	c.token = ""
+	if c.token == failed {
+		c.token = ""
+		c.tokenExpiresAt = time.Time{}
+	}
 	c.authMu.Unlock()
 }
 
-// ensureLogin signs in with the configured account when no token is held. The
-// token is checked again under loginMu so concurrent first requests share one
-// login. Anonymous clients have nothing to do.
-func (c *Client) ensureLogin(ctx context.Context) error {
-	username, password := c.credentials()
-	if username == "" || password == "" || c.LoggedIn() {
-		return nil
+func tokenExpiry(token string) time.Time {
+	parts := strings.Split(token, ".")
+	if len(parts) < 2 {
+		return time.Time{}
 	}
-	c.loginMu.Lock()
-	defer c.loginMu.Unlock()
-	if c.LoggedIn() {
-		return nil
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return time.Time{}
 	}
-	return c.loginLocked(ctx, username, password)
-}
-
-// renewLogin replaces the token that failed, unless another request already
-// installed a newer one. It reports whether the caller should replay with the
-// token now held. The comparison and the replacement share loginMu, so a token
-// read before the failed request cannot race with a concurrent renewal.
-func (c *Client) renewLogin(ctx context.Context, failed string) (bool, error) {
-	c.loginMu.Lock()
-	defer c.loginMu.Unlock()
-	username, password := c.credentials()
-	if username == "" || password == "" {
-		return false, nil
+	var claims struct {
+		Exp int64 `json:"exp"`
 	}
-	if c.Token() != failed {
-		return true, nil
+	if err := json.Unmarshal(payload, &claims); err != nil || claims.Exp <= 0 {
+		return time.Time{}
 	}
-	c.clearToken()
-	if err := c.loginLocked(ctx, username, password); err != nil {
-		return false, err
-	}
-	return true, nil
+	return time.Unix(claims.Exp, 0)
 }
 
 // Initialize selects an API route when no cached or active route is available.
@@ -369,9 +411,6 @@ func (c *Client) doJSON(
 		}
 		token := ""
 		if authenticate {
-			if err := c.ensureLogin(ctx); err != nil {
-				return fmt.Errorf("login JavDB: %w", err)
-			}
 			token = c.Token()
 		}
 		if current := c.current.Load(); current != nil {
@@ -383,12 +422,12 @@ func (c *Client) doJSON(
 		}
 		if authenticate && !reauthenticated && authRequired(err) {
 			reauthenticated = true
-			replay, renewErr := c.renewLogin(ctx, token)
-			if renewErr != nil {
-				return fmt.Errorf("renew JavDB login: %w", renewErr)
-			}
-			if replay {
+			if latest := c.Token(); latest != "" && latest != token {
 				continue
+			}
+			c.invalidateToken(token)
+			if username, _ := c.credentials(); username != "" {
+				return ErrCaptchaRequired
 			}
 		}
 		var response *HTTPError

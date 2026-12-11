@@ -2,6 +2,7 @@ package catalogue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -160,19 +161,49 @@ func (service *Service) JavDBAccount(context.Context) (JavDBAccount, error) {
 	}, nil
 }
 
-// UpdateJavDBAccount signs in before saving, so rejected credentials are not kept.
-func (service *Service) UpdateJavDBAccount(ctx context.Context, username, password string) error {
+// FetchJavDBCaptcha fetches a one-time graphic captcha challenge from JavDB.
+func (service *Service) FetchJavDBCaptcha(ctx context.Context) (javdb.Captcha, error) {
+	captcha, err := service.javdb.FetchCaptcha(ctx)
+	if err != nil {
+		var apiErr *javdb.APIError
+		if errors.As(err, &apiErr) {
+			return javdb.Captcha{}, domain.E(domain.KindUpstream, apiErr.PublicMessage(), err)
+		}
+		return javdb.Captcha{}, domain.E(domain.KindUpstream, "获取 JavDB 验证码失败，请检查网络或代理后重试", err)
+	}
+	return captcha, nil
+}
+
+// UpdateJavDBAccount signs in with a captcha challenge before saving credentials
+// and bearer token, so rejected credentials are not kept.
+func (service *Service) UpdateJavDBAccount(ctx context.Context, username, password, captchaKey, captcha string) error {
 	username = strings.TrimSpace(username)
+	captchaKey = strings.TrimSpace(captchaKey)
+	captcha = strings.TrimSpace(captcha)
 	if username == "" || password == "" {
 		return domain.E(domain.KindInvalid, "JavDB 用户名和密码不能为空", nil)
 	}
-	if err := service.javdb.Login(ctx, username, password); err != nil {
+	if captchaKey == "" || captcha == "" {
+		return domain.E(domain.KindInvalid, "请输入图形验证码", nil)
+	}
+	if err := service.javdb.LoginWithCaptcha(ctx, username, password, captchaKey, captcha); err != nil {
+		if domain.IsKind(err, domain.KindInvalid) {
+			return err
+		}
 		if javdb.IsAuthError(err) {
 			return domain.E(domain.KindInvalid, "JavDB 用户名或密码错误，请检查后重试", err)
 		}
+		var apiErr *javdb.APIError
+		if errors.As(err, &apiErr) {
+			return domain.E(domain.KindInvalid, apiErr.PublicMessage(), err)
+		}
 		return domain.E(domain.KindUpstream, "连不上 JavDB，请检查网络或代理后重试", err)
 	}
-	account := javdb.Credentials{Username: service.javdb.Username(), Password: password}
+	account := javdb.Credentials{
+		Username: service.javdb.Username(),
+		Password: password,
+		Token:    service.javdb.Token(),
+	}
 	if err := database.SaveSetting(ctx, service.database, javdbAccountSetting, account); err != nil {
 		return fmt.Errorf("save JavDB account: %w", err)
 	}

@@ -74,8 +74,10 @@ type JavDBClient interface {
 	FetchMedia(context.Context, string) (domain.Media, error)
 	Tags(context.Context, domain.Zone) ([]domain.TagCategory, error)
 	ResolveMovieID(context.Context, string) (string, error)
-	Login(context.Context, string, string) error
+	FetchCaptcha(context.Context) (javdb.Captcha, error)
+	LoginWithCaptcha(context.Context, string, string, string, string) error
 	LoggedIn() bool
+	Token() string
 	Username() string
 	Route() (javdb.RouteStatus, bool)
 }
