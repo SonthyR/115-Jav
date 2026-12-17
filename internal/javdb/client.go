@@ -38,26 +38,27 @@ type jsonTransport interface {
 // Client is the JavDB App API client. It talks anonymously until credentials
 // are configured, then keeps a bearer token for every request.
 type Client struct {
-	options       Options
-	limiter       *rate.Limiter
-	cooldownMu    sync.Mutex
-	cooldownUntil time.Time
+	options        Options
+	limiter        *rate.Limiter
+	cooldownMu     sync.Mutex
+	cooldownUntil  time.Time
 	authMu         sync.RWMutex
 	loginMu        sync.Mutex
 	username       string
 	password       string
 	token          string
 	tokenExpiresAt time.Time
-	media         *resty.Client
-	mediaSlots    chan struct{}
-	current       atomic.Pointer[routeState]
-	lastProbe     atomic.Pointer[[]RouteCandidate]
-	routes        singleflight.Group
-	selectionMu   sync.Mutex
-	routeContext  context.Context
-	stopRoutes    context.CancelFunc
-	selector      func(context.Context, routeSelection) (*routeState, error)
-	fingerprint   *netx.ProxiedFingerprintClient
+	media          *resty.Client
+	mediaSlots     chan struct{}
+	current        atomic.Pointer[routeState]
+	lastProbe      atomic.Pointer[[]RouteCandidate]
+	routes         singleflight.Group
+	selectionMu    sync.Mutex
+	routeContext   context.Context
+	stopRoutes     context.CancelFunc
+	selector       func(context.Context, routeSelection) (*routeState, error)
+	fingerprint    *netx.ProxiedFingerprintClient
+	devices        *deviceStore
 }
 
 func New(options Options) (*Client, error) {
@@ -103,6 +104,7 @@ func New(options Options) (*Client, error) {
 		routeContext:   routeContext,
 		stopRoutes:     stopRoutes,
 		fingerprint:    fingerprint,
+		devices:        newDeviceStore(options.Device),
 	}
 	client.selector = client.selectAndInstall
 	if options.Proxy != nil {
@@ -124,6 +126,13 @@ func New(options Options) (*Client, error) {
 		}
 	}
 	return client, nil
+}
+
+// SetDevicePersister registers a callback invoked after a new JD2 device registration.
+func (c *Client) SetDevicePersister(persist func(DeviceCredentials)) {
+	if c.devices != nil {
+		c.devices.setPersister(persist)
+	}
 }
 
 // NewDeviceUUID creates a device identifier to persist in settings.
@@ -513,7 +522,7 @@ func (c *Client) selectAndInstall(ctx context.Context, options routeSelection) (
 }
 
 func (c *Client) installRoute(ctx context.Context, status RouteStatus) (*routeState, error) {
-	transport, err := routeTransport(status.Host, c.fingerprint, c.options)
+	transport, err := routeTransport(status.Host, c.fingerprint, c.options, c.devices)
 	if err != nil {
 		return nil, err
 	}
@@ -535,11 +544,11 @@ func (c *Client) installRoute(ctx context.Context, status RouteStatus) (*routeSt
 }
 
 func (c *Client) probe(ctx context.Context, host string, onStart func(time.Time)) (time.Duration, startupData, error) {
-	return probeHost(ctx, host, c.proxyURL(), c.options, onStart)
+	return probeHost(ctx, host, c.proxyURL(), c.options, c.devices, onStart)
 }
 
-func probeHost(ctx context.Context, host string, proxy *url.URL, options Options, onStart func(time.Time)) (time.Duration, startupData, error) {
-	transport, err := newTransport(host, proxy, options)
+func probeHost(ctx context.Context, host string, proxy *url.URL, options Options, devices *deviceStore, onStart func(time.Time)) (time.Duration, startupData, error) {
+	transport, err := newTransport(host, proxy, options, devices)
 	if err != nil {
 		return 0, startupData{}, err
 	}
@@ -577,6 +586,6 @@ func routeFailure(err error) bool {
 // Probe measures the bootstrap JavDB route through the given proxy, or
 // directly when proxy is nil.
 func Probe(ctx context.Context, proxy *url.URL, timeout time.Duration) (time.Duration, error) {
-	latency, _, err := probeHost(ctx, bootstrapHosts[0], proxy, Options{Timeout: timeout}, nil)
+	latency, _, err := probeHost(ctx, bootstrapHosts[0], proxy, Options{Timeout: timeout}, nil, nil)
 	return latency, err
 }

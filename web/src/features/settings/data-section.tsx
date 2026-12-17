@@ -1,4 +1,10 @@
-import { DatabaseIcon, LoaderCircleIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
+import {
+  DatabaseIcon,
+  DownloadIcon,
+  LoaderCircleIcon,
+  RefreshCwIcon,
+  Trash2Icon
+} from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
@@ -63,15 +69,44 @@ export function DataSection() {
           <RefreshCwIcon className={cn('size-4', info.isFetching && 'animate-spin')} />
         </Button>
       </SettingRow>
-      <SettingRow title="数据库" description="包含媒体库索引、应用设置以及日志">
-        {info.isPending ? (
-          <Skeleton className="h-5 w-24" />
-        ) : (
-          <span className="text-sm font-medium tabular-nums">
-            {info.data ? formatSize(info.data.database_size_bytes) : '—'}
-          </span>
-        )}
+      <SettingRow
+        title="数据库与备份"
+        description="包含媒体库索引、应用设置以及日志；导出不会中断服务"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {info.isPending ? (
+            <Skeleton className="h-5 w-24" />
+          ) : (
+            <span className="text-sm font-medium tabular-nums">
+              {info.data ? formatSize(info.data.database_size_bytes) : '—'}
+            </span>
+          )}
+          <Button type="button" variant="outline" size="sm" asChild>
+            <a href="/api/settings/backup" download>
+              <DownloadIcon />
+              导出数据库快照
+            </a>
+          </Button>
+        </div>
       </SettingRow>
+      {info.data?.backups && info.data.backups.length > 0 ? (
+        <SettingRow
+          title="每日自动备份"
+          description={`保留最近 ${info.data.backups.length} 份数据库自动副本，点击即可下载`}
+        >
+          <div className="flex flex-wrap justify-end gap-1.5">
+            {info.data.backups.slice(0, 5).map(item => (
+              <Button key={item.name} type="button" variant="outline" size="xs" asChild>
+                <a href={`/api/settings/backups/${encodeURIComponent(item.name)}`} download>
+                  <DownloadIcon className="size-3" />
+                  <span className="font-mono">{item.name.replace(/^miyabi-|\.db$/g, '')}</span>
+                  <span className="text-muted-foreground">({formatSize(item.size_bytes)})</span>
+                </a>
+              </Button>
+            ))}
+          </div>
+        </SettingRow>
+      ) : null}
       <SettingRow
         title="图片缓存"
         description={

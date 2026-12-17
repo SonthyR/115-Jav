@@ -119,7 +119,7 @@ func (s *Service) Retry(ctx context.Context, name, code string) (Entry, error) {
 		if failure == "" {
 			var codeID string
 			if codeID, err = r.execute(ctx, retry, item, p); err == nil {
-				err = s.scan(ctx, files.Source(), codeID, p.code)
+				err = s.scan(ctx, files.Source(), codeID, p.code, p.javdbID)
 			}
 			if err != nil {
 				failure = err.Error()

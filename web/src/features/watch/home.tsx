@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { BookmarkIcon, PlayIcon, RefreshCwIcon } from 'lucide-react'
+import { BookmarkIcon, DicesIcon, PlayIcon, RefreshCwIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { imageURL } from '@/api/client'
@@ -17,6 +17,7 @@ import { ErrorState } from '@/components/error-state'
 import { MovieCover } from '@/components/movie/movie-cover'
 import { Button } from '@/components/ui/button'
 import { CollectionButton } from '@/features/collections/collection-button'
+import { RandomPickerDialog } from '@/features/library/random-dialog'
 import { cn } from 'cn'
 import { useSettingsStore } from '@/stores/settings'
 import { ActorTile } from './actor-tile'
@@ -24,8 +25,8 @@ import { ContinueWatching } from './continue-watching'
 import { PosterCard, PosterSkeletons } from './poster-card'
 import { Row } from './row'
 
-const posterClass = 'w-[124px] shrink-0 snap-start sm:w-[152px]'
-const contentClass = 'mx-auto w-full max-w-[1200px] px-5 md:px-12'
+const posterClass = 'w-[132px] shrink-0 snap-start sm:w-[160px]'
+const contentClass = 'mx-auto w-full max-w-[1360px] px-5 md:px-10'
 const heroCount = 5
 const heroInterval = 8000
 
@@ -36,6 +37,7 @@ export function WatchHome() {
   const movies = recent.data?.movies ?? []
   // Two of the most common tags each get a row, a different pair per visit.
   const [seed] = useState(() => Math.random())
+  const [randomOpen, setRandomOpen] = useState(false)
   const tags = pickTags(facets.data?.tags ?? [], seed)
 
   if (recent.isPending) return <HomeLoading />
@@ -55,7 +57,7 @@ export function WatchHome() {
 
   return (
     <main className="pb-20 md:pb-24">
-      <Hero movies={movies} />
+      <Hero movies={movies} onRandom={movies.length > 0 ? () => setRandomOpen(true) : undefined} />
       <div className={cn(contentClass, 'space-y-[38px] pt-10')}>
         <ContinueWatching />
 
@@ -128,6 +130,7 @@ export function WatchHome() {
           </Row>
         ) : null}
       </div>
+      {randomOpen ? <RandomPickerDialog open={randomOpen} onOpenChange={setRandomOpen} /> : null}
     </main>
   )
 }
@@ -238,7 +241,7 @@ function shuffle<T>(items: T[], seed: number) {
 
 // Five recent movies take turns at the top of the page, a new five each
 // visit. They change by themselves, by the bars or by a swipe.
-function Hero({ movies }: { movies: LibraryMovie[] }) {
+function Hero({ movies, onRandom }: { movies: LibraryMovie[]; onRandom?: () => void }) {
   const [seed] = useState(() => Math.random())
   const nsfwMode = useSettingsStore(state => state.nsfwMode)
   const picks = shuffle(
@@ -326,6 +329,18 @@ function Hero({ movies }: { movies: LibraryMovie[] }) {
               </Link>
             </Button>
             <CollectionButton movieId={movie.id} look="icon" />
+            {onRandom ? (
+              <Button
+                type="button"
+                size="lg"
+                variant="outline"
+                className="h-10 rounded-full border-foreground/25 bg-card/30 px-4 text-sm backdrop-blur-sm"
+                onClick={onRandom}
+              >
+                <DicesIcon data-icon="inline-start" className="size-3.5" />
+                今天看什么
+              </Button>
+            ) : null}
           </div>
         </div>
       </div>

@@ -19,6 +19,8 @@ import (
 	"github.com/ppxb/miyabi/internal/domain"
 	"github.com/ppxb/miyabi/internal/drive"
 	"github.com/ppxb/miyabi/internal/ent"
+	"github.com/ppxb/miyabi/internal/ent/movie"
+	"github.com/ppxb/miyabi/internal/ent/offlinedownload"
 	"github.com/ppxb/miyabi/internal/nfo"
 	"github.com/ppxb/miyabi/internal/pan"
 )
@@ -144,6 +146,10 @@ type Service struct {
 	sync     func(context.Context) error
 	// changed announces new log entries to open pages.
 	changed func()
+	// onEntry is invoked after an organize entry is persisted.
+	onEntry func(Entry)
+	// isUpgrade reports whether a code has an explicit user-requested upgrade ticket.
+	isUpgrade func(context.Context, string) bool
 	// aliases pairs translated actor names with the catalogue's, so a
 	// folder named either way is found.
 	aliases *actoralias.Index
@@ -164,11 +170,21 @@ type Service struct {
 func New(db *ent.Client, d *drive.Drive, metadata Resolver, scanner Scanner, wake func()) *Service {
 	return &Service{
 		db: db, metadata: metadata, scanner: scanner, wake: wake, aliases: actoralias.New(db),
-		open:            func(ctx context.Context) (Files, error) { return d.OpenFiles(ctx) },
-		sizes:           make(map[string]string), failed: make(map[string]string),
+		open:  func(ctx context.Context) (Files, error) { return d.OpenFiles(ctx) },
+		sizes: make(map[string]string), failed: make(map[string]string),
 		placeDelay:      5 * time.Second,
 		intervalChanged: make(chan struct{}, 1),
 	}
+}
+
+// SetUpgradeMatcher registers a check that allows an explicit upgrade request to
+// replace existing videos in the target movie folder even under DuplicateFail policy.
+func (s *Service) SetUpgradeMatcher(fn func(context.Context, string) bool) {
+	s.isUpgrade = fn
+}
+
+func (s *Service) isPendingUpgrade(ctx context.Context, code string) bool {
+	return s.isUpgrade != nil && s.isUpgrade(ctx, code)
 }
 
 // Interval returns the configured automatic organize polling interval.
@@ -231,10 +247,12 @@ func (s *Service) Log(ctx context.Context) ([]Entry, error) {
 	return entries, err
 }
 
+// SetOnEntry sets a callback invoked whenever an organize log entry is recorded.
+func (s *Service) SetOnEntry(fn func(Entry)) { s.onEntry = fn }
+
 func (s *Service) record(ctx context.Context, entry Entry) {
 	entry.Time = time.Now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	entries, _, err := database.LoadSetting[[]Entry](ctx, s.db, logSetting)
 	if err == nil {
 		entries = append(entries, entry)
@@ -243,10 +261,16 @@ func (s *Service) record(ctx context.Context, entry Entry) {
 		}
 		err = database.SaveSetting(ctx, s.db, logSetting, entries)
 	}
+	s.mu.Unlock()
 	if err != nil {
 		slog.WarnContext(ctx, "failed to save organize log", "error", err)
-	} else if s.changed != nil {
-		s.changed()
+	} else {
+		if s.changed != nil {
+			s.changed()
+		}
+		if s.onEntry != nil {
+			s.onEntry(entry)
+		}
 	}
 }
 
@@ -466,7 +490,7 @@ func (r *run) item(ctx context.Context, rule Rule, entry pan.File) error {
 	}
 	codeID, err := r.execute(ctx, rule, item, plan)
 	if err == nil {
-		err = r.service.scan(ctx, r.files.Source(), codeID, plan.code)
+		err = r.service.scan(ctx, r.files.Source(), codeID, plan.code, plan.javdbID)
 	}
 	if err != nil {
 		return r.fail(ctx, rule, item, plan.code, err.Error())
@@ -488,6 +512,7 @@ type move struct {
 
 type plan struct {
 	code     string
+	javdbID  string
 	actorDir string
 	moves    []move
 }
@@ -525,7 +550,12 @@ func (r *run) plan(ctx context.Context, item release) (plan, string) {
 		p.code, _ = releaseCode([]string{code})
 	}
 	p.code = codeid.Normalize(p.code)
-	metadata, err := r.service.metadata.Resolve(ctx, domain.MovieRef{Code: p.code})
+	ref := domain.MovieRef{Code: p.code}
+	if javdbID := r.service.knownJavDBID(ctx, p.code); javdbID != "" {
+		ref.JavDBID = javdbID
+		p.javdbID = javdbID
+	}
+	metadata, err := r.service.metadata.Resolve(ctx, ref)
 	if err != nil {
 		return p, "刮削失败：" + err.Error()
 	}
@@ -667,11 +697,14 @@ func (r *run) execute(ctx context.Context, rule Rule, item release, p plan) (str
 			}
 		}
 		if len(oldVideos) > 0 {
-			if r.cfg.DuplicatePolicy != DuplicateUpgrade {
-				return "", fmt.Errorf("整理后目录已有 %s/%s 的视频", p.actorDir, codeName)
-			}
-			if !shouldUpgradeRelease(p.code, oldVideos, p.moves) {
-				return "", fmt.Errorf("整理后目录已有同级或更优版本的 %s/%s", p.actorDir, codeName)
+			explicitUpgrade := r.service.isPendingUpgrade(ctx, p.code)
+			if !explicitUpgrade {
+				if r.cfg.DuplicatePolicy != DuplicateUpgrade {
+					return "", fmt.Errorf("整理后目录已有 %s/%s 的视频", p.actorDir, codeName)
+				}
+				if !shouldUpgradeRelease(p.code, oldVideos, p.moves) {
+					return "", fmt.Errorf("整理后目录已有同级或更优版本的 %s/%s", p.actorDir, codeName)
+				}
 			}
 			oldIDs := make([]string, len(oldVideos))
 			for i, f := range oldVideos {
@@ -731,10 +764,34 @@ func shouldUpgradeRelease(code string, existing []pan.File, incoming []move) boo
 	return newSize > oldSize+oldSize/10
 }
 
+// knownJavDBID resolves a previously recorded JavDB ID for code from recent
+// offline downloads or existing library movies so ambiguous codes like FNS-004
+// can fetch exact metadata without failing on multi-match search.
+func (s *Service) knownJavDBID(ctx context.Context, code string) string {
+	if s.db == nil || code == "" {
+		return ""
+	}
+	if dl, err := s.db.OfflineDownload.Query().
+		Where(offlinedownload.CodeEqualFold(code), offlinedownload.JavdbIDNEQ("")).
+		Order(ent.Desc(offlinedownload.FieldID)).
+		Select(offlinedownload.FieldJavdbID).
+		First(ctx); err == nil && dl.JavdbID != "" {
+		return dl.JavdbID
+	}
+	if m, err := s.db.Movie.Query().
+		Where(movie.CodeEqualFold(code), movie.JavdbIDNotNil(), movie.JavdbIDNEQ("")).
+		Order(ent.Desc(movie.FieldID)).
+		Select(movie.FieldJavdbID).
+		First(ctx); err == nil && m.JavdbID != nil && *m.JavdbID != "" {
+		return *m.JavdbID
+	}
+	return ""
+}
+
 // scan queues a targeted scan of an organized code folder.
-func (s *Service) scan(ctx context.Context, source domain.LibrarySource, codeID, code string) error {
+func (s *Service) scan(ctx context.Context, source domain.LibrarySource, codeID, code, javdbID string) error {
 	return ent.WithTx(ctx, s.db, func(tx *ent.Tx) error {
-		_, err := s.scanner.EnqueueTargetedScan(ctx, tx, source, codeID, 0, code, "")
+		_, err := s.scanner.EnqueueTargetedScan(ctx, tx, source, codeID, 0, code, javdbID)
 		if err == nil && s.wake != nil {
 			tx.OnCommit(func(next ent.Committer) ent.Committer {
 				return ent.CommitFunc(func(ctx context.Context, tx *ent.Tx) error {
@@ -886,7 +943,13 @@ func (s *Service) Place(ctx context.Context, fileID, code string) (string, error
 		return "", fmt.Errorf("%w: no video", ErrNotPlaced)
 	}
 	p, failure := r.plan(ctx, item)
-	if failure == "" && code != "" && !codeid.IsEquivalent(p.code, codeid.Normalize(code)) {
+	normCode := codeid.Normalize(strings.TrimSpace(code))
+	if failure != "" && normCode != "" && !codeid.IsEquivalent(p.code, normCode) &&
+		(failure == "无法识别番号" || strings.HasPrefix(failure, "刮削失败：")) {
+		item.code = normCode
+		p, failure = r.plan(ctx, item)
+	}
+	if failure == "" && normCode != "" && !codeid.IsEquivalent(p.code, normCode) {
 		failure = fmt.Sprintf("下载的番号 %s 与影片 %s 不一致", p.code, code)
 	}
 	var codeID string

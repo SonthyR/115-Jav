@@ -72,20 +72,33 @@ function LibraryMovieDetail({ movieId, play = false }: { movieId: number; play?:
         }
       />
       <MoviePreviews images={detail.data.preview_images} />
-      {detail.data.id ? <LibraryCatalogueExtras movieId={detail.data.id} /> : null}
+      {detail.data.id ? (
+        <LibraryCatalogueExtras movieId={detail.data.id} libraryMovieId={movieId} />
+      ) : null}
     </div>
   )
 }
 
 // Catalogue extras remain available for linked films, but cannot block or
 // replace the saved library metadata when JavDB is unavailable.
-function LibraryCatalogueExtras({ movieId }: { movieId: string }) {
+function LibraryCatalogueExtras({
+  movieId,
+  libraryMovieId
+}: {
+  movieId: string
+  libraryMovieId: number
+}) {
   const detail = useDiscoverMovie(movieId)
   const magnets = useDiscoverMagnets(movieId)
   useRecordMovieView(movieId)
   return (
     <>
-      <MovieMagnets movieID={movieId} query={magnets} showSubscription={false} />
+      <MovieMagnets
+        movieID={movieId}
+        libraryMovieId={libraryMovieId}
+        query={magnets}
+        showSubscription={false}
+      />
       {detail.data ? (
         <>
           <MovieRecommendations title="TA（们）还出演过" movies={detail.data.actor_movies} />

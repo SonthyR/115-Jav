@@ -72,10 +72,11 @@ export function WatchBrowse({
 
   return (
     <AppPage>
-      <PageHeader title={title} description={description}>
-        {actions}
-      </PageHeader>
-      {header}
+      {header ?? (
+        <PageHeader title={title} description={description}>
+          {actions}
+        </PageHeader>
+      )}
       <LibraryFilters filter={filter} locked={locked} total={total} onChange={onFilterChange} />
       {first.isError && !hasPageData ? (
         <ErrorState

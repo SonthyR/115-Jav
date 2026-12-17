@@ -57,6 +57,11 @@ func (s *Service) advance(ctx context.Context, id int, requested string) (domain
 			state.Reason = reasonInLibrary
 		}
 	} else if (requested == actionSwitch || requested == "next") && state.Action == "" {
+		reason := "下载长时间无进展"
+		if record.Status == offlinedownload.StatusFailed {
+			reason = "115 离线任务失败"
+		}
+		s.recordBlacklist(ctx, record.Code, reason, currentHash(record), record.InfoHash)
 		next, err := s.nextCandidate(ctx, record, state)
 		if err != nil {
 			return domain.OfflineSubmission{}, s.deferAction(ctx, record, state, err)
@@ -67,15 +72,15 @@ func (s *Service) advance(ctx context.Context, id int, requested string) (domain
 				return domain.OfflineSubmission{}, err
 			}
 			s.tasks.NotifyOfflineChanged()
+			if s.onExhausted != nil {
+				s.onExhausted(record.Code, state.Reason)
+			}
 			record.Recovery = state
 			return s.submission(ctx, record, source)
 		}
 		state.Action, state.NextHash = actionSwitch, next
 		state.Manual = requested == "next"
-		state.Reason = "下载长时间无进展"
-		if record.Status == offlinedownload.StatusFailed {
-			state.Reason = "115 离线任务失败"
-		}
+		state.Reason = reason
 	}
 	if state.Action == "" {
 		return s.submission(ctx, record, source)

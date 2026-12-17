@@ -43,10 +43,10 @@ function ProfileRoute() {
   const navigate = Route.useNavigate()
   const facets = useLibraryFacets()
   const javdbID = kind === 'actor' ? findFacet(facets.data?.actors, name)?.javdb_id : undefined
-  const header = <ProfileHeader kind={kind} name={name} />
   const actions = javdbID ? (
     <ProfileActions name={name} javdbID={javdbID} source={source ?? 'library'} />
   ) : null
+  const header = <ProfileHeader kind={kind} name={name} actions={actions} />
   if (source === 'javdb' && javdbID) {
     return (
       <ActorCatalogue
@@ -55,7 +55,6 @@ function ProfileRoute() {
         javdbID={javdbID}
         page={page ?? 1}
         header={header}
-        actions={actions}
         onPageChange={next =>
           void navigate({
             search: previous => ({ ...previous, page: next > 1 ? next : undefined }),
@@ -73,7 +72,6 @@ function ProfileRoute() {
       title={name}
       description={`${facetLabels[kind]}资料页`}
       header={header}
-      actions={actions}
       locked={kind}
       onPagesChange={next =>
         void navigate({

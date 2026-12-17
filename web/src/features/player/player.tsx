@@ -21,11 +21,12 @@ import { describeApiError } from '@/api/client'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 import { usePlaybackRate } from '@/stores/playback-rate'
+import { usePlayerBookmarks } from '@/stores/player-bookmarks'
 import { usePlayerVolume } from '@/stores/player-volume'
 import { useSubtitleStyle } from '@/stores/subtitle-style'
 import { ControlBar, togglePlay, useVideoState, type VideoApi } from './controls'
 import { PlayerSurface } from './gestures'
-import { PlayerMoreMenu, PlayerToolbar, type PlayerTrack } from './toolbar'
+import { PlayerBookmarksMenu, PlayerMoreMenu, PlayerToolbar, type PlayerTrack } from './toolbar'
 
 // Progress is saved this often while playing, and on pause and exit.
 const saveInterval = 10_000
@@ -139,6 +140,13 @@ function Player({
   )
   // Subtitles start off; the subtitle menu turns one on.
   const [activeTrack, setActiveTrack] = useState<string>()
+  const [subtitleShift, setSubtitleShift] = useState(0)
+  const [bossHidden, setBossHidden] = useState(false)
+  const [nextPartCountdown, setNextPartCountdown] = useState<number | null>(null)
+  const allBookmarks = usePlayerBookmarks(s => s.byMovie)
+  const addBookmark = usePlayerBookmarks(s => s.add)
+  const removeBookmark = usePlayerBookmarks(s => s.remove)
+  const movieBookmarks = allBookmarks[String(movieId)] ?? []
   // MoviePlayer renders the player only for movies with videos.
   const file = info.files[fileIndex] ?? info.files[0]!
   // Where the next loaded source starts: the saved position, or the current
@@ -251,7 +259,7 @@ function Player({
   const style = useSubtitleStyle()
 
   // Native cue rendering keeps subtitles visible in fullscreen; the offset
-  // is applied by placing every cue on a line measured from the top.
+  // and time-sync shift are applied cleanly against each cue's original times.
   useEffect(() => {
     const video = videoRef.current
     if (!video) return
@@ -263,6 +271,15 @@ function Player({
           if (cue instanceof VTTCue) {
             cue.snapToLines = false
             cue.line = 100 - style.offset
+            let origin = cueOrigins.get(cue)
+            if (!origin) {
+              origin = { start: cue.startTime, end: cue.endTime }
+              cueOrigins.set(cue, origin)
+            }
+            const nextStart = Math.max(0, origin.start + subtitleShift)
+            const nextEnd = Math.max(nextStart + 0.1, origin.end + subtitleShift)
+            if (cue.startTime !== nextStart) cue.startTime = nextStart
+            if (cue.endTime !== nextEnd) cue.endTime = nextEnd
           }
         }
       }
@@ -273,7 +290,7 @@ function Player({
     return () => {
       for (const element of elements) element.removeEventListener('load', apply)
     }
-  }, [activeTrack, tracks, style.offset])
+  }, [activeTrack, tracks, style.offset, subtitleShift])
 
   // The controls hide while playing without pointer movement, unless a menu
   // is open or the pointer rests on them.
@@ -288,6 +305,32 @@ function Player({
     }, 3000)
   }
   useEffect(() => () => window.clearTimeout(idleTimer.current), [])
+
+  const selectFile = useCallback(
+    (index: number) => {
+      setNextPartCountdown(null)
+      save()
+      retried.current = false
+      startAt.current = 0
+      setTranscodes(undefined)
+      setMode('direct')
+      setFileIndex(index)
+    },
+    [save]
+  )
+
+  useEffect(() => {
+    if (nextPartCountdown === null) return
+    const timer = window.setTimeout(() => {
+      if (nextPartCountdown <= 1) {
+        if (fileIndex + 1 < info.files.length) selectFile(fileIndex + 1)
+        else setNextPartCountdown(null)
+      } else {
+        setNextPartCountdown(nextPartCountdown - 1)
+      }
+    }, 1000)
+    return () => window.clearTimeout(timer)
+  }, [nextPartCountdown, fileIndex, info.files.length, selectFile])
 
   const [flash, setFlash] = useState<{ text: string; key: number }>()
   const flashTimer = useRef(0)
@@ -362,6 +405,31 @@ function Player({
         rate.step(direction)
         announce(`${usePlaybackRate.getState().rate}×`)
       }
+      const dropBookmark = () => {
+        if (!Number.isFinite(video.duration) || video.duration <= 0) return
+        const t = video.currentTime
+        addBookmark(movieId, t, `高能时刻 #${movieBookmarks.length + 1}`)
+        announce(`已标记 ${formatTime(t)}`)
+      }
+      const shiftSub = (delta: number) => {
+        setSubtitleShift(cur => {
+          const next = Math.round((cur + delta) * 10) / 10
+          announce(`字幕偏移 ${next > 0 ? `+${next.toFixed(1)}s` : `${next.toFixed(1)}s`}`)
+          return next
+        })
+      }
+      if (event.key === 'Escape' && bossHidden) {
+        event.preventDefault()
+        setBossHidden(false)
+        return
+      }
+      if (event.shiftKey && event.key.toLowerCase() === 'b' && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault()
+        video.pause()
+        video.muted = true
+        setBossHidden(v => !v)
+        return
+      }
       const actions: Record<string, () => void> = {
         ' ': () => togglePlay(video),
         k: () => togglePlay(video),
@@ -373,6 +441,9 @@ function Player({
         ArrowDown: () => volume(-0.05),
         '<': () => speed(-1),
         '>': () => speed(1),
+        '[': () => shiftSub(-0.5),
+        ']': () => shiftSub(0.5),
+        b: dropBookmark,
         n: () => onNext?.(),
         f: toggleFullscreen,
         m: () => {
@@ -453,7 +524,7 @@ function Player({
         if (event.pointerType === 'mouse') wake()
       }}
     >
-      <style>{`.miyabi-player::cue{font-size:${style.size}%;color:${style.color};background:rgba(0,0,0,${style.background})}`}</style>
+      <style>{`.miyabi-player::cue{font-size:${style.size}%;font-weight:600;color:${style.color};background:rgba(0,0,0,${style.background});text-shadow:0 2px 8px rgba(0,0,0,0.95),1px 1px 0 rgba(0,0,0,0.9),-1px -1px 0 rgba(0,0,0,0.9),1px -1px 0 rgba(0,0,0,0.9),-1px 1px 0 rgba(0,0,0,0.9)}`}</style>
       <video
         ref={videoRef}
         className="miyabi-player size-full bg-black object-contain"
@@ -483,7 +554,7 @@ function Player({
         onLoadedData={() => setBuffering(false)}
         onEnded={() => {
           if (fileIndex + 1 < info.files.length) {
-            selectFile(fileIndex + 1)
+            setNextPartCountdown(5)
             return
           }
           lastSaved.current = Date.now()
@@ -560,60 +631,153 @@ function Player({
       <div
         data-controls
         className={cn(
-          'absolute inset-x-0 top-0 z-30 flex items-center gap-2 bg-linear-to-b from-black/75 via-black/30 to-transparent p-3 pb-12 text-white transition-opacity duration-300 sm:gap-3 sm:p-4 sm:pb-14',
-          !shown && 'pointer-events-none opacity-0'
+          'pointer-events-none absolute inset-x-0 top-0 z-30 grid grid-cols-[1fr_auto_1fr] items-center gap-3 bg-linear-to-b from-black/45 via-black/15 to-transparent px-4 pt-4 pb-12 text-white transition-all duration-300 sm:px-6 sm:pt-5',
+          !shown && '-translate-y-2 opacity-0'
         )}
       >
-        {topLeft}
-        {title ? <PlayerTitle title={title} /> : <div className="min-w-0 flex-1" />}
-        <PlayerMoreMenu
-          container={container}
-          fullscreen={fullscreen}
-          pictureInPicture={typeof document !== 'undefined' && document.pictureInPictureEnabled}
-          onPictureInPicture={api.togglePictureInPicture}
-          onFullscreen={toggleFullscreen}
-        />
+        <div className="pointer-events-auto flex items-center justify-start gap-2">{topLeft}</div>
+        <div className="max-w-[min(52vw,520px)] min-w-0 text-center">
+          {title ? <PlayerTitle title={title} /> : null}
+        </div>
+        <div className="pointer-events-auto flex items-center justify-end gap-2">
+          <PlayerBookmarksMenu
+            container={container}
+            bookmarks={movieBookmarks}
+            onAdd={() => {
+              const video = videoRef.current
+              if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return
+              addBookmark(movieId, video.currentTime, `高能时刻 #${movieBookmarks.length + 1}`)
+              announce(`已标记 ${formatTime(video.currentTime)}`)
+            }}
+            onJump={seconds => {
+              api.seekTo(seconds)
+              announce(`跳转至 ${formatTime(seconds)}`)
+            }}
+            onRemove={id => removeBookmark(movieId, id)}
+          />
+          <PlayerMoreMenu
+            container={container}
+            fullscreen={fullscreen}
+            pictureInPicture={typeof document !== 'undefined' && document.pictureInPictureEnabled}
+            onPictureInPicture={api.togglePictureInPicture}
+            onBossKey={() => {
+              const video = videoRef.current
+              if (video) {
+                video.pause()
+                video.muted = true
+              }
+              setBossHidden(true)
+            }}
+            onFullscreen={toggleFullscreen}
+          />
+        </div>
       </div>
 
       <div
         data-controls
         className={cn(
-          'absolute inset-x-0 bottom-0 z-20 bg-linear-to-t from-black/80 via-black/40 to-transparent pt-12 transition-opacity duration-300',
-          !shown && 'pointer-events-none opacity-0'
+          'pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pb-[max(1rem,env(safe-area-inset-bottom))] transition-all duration-300 sm:px-6 sm:pb-6',
+          !shown && 'translate-y-3 opacity-0'
         )}
       >
-        <ControlBar
-          api={api}
-          state={state}
-          resumeAt={resumeAt}
-          fullscreen={fullscreen}
-          onNext={onNext}
-          onFullscreen={toggleFullscreen}
-          menus={
-            <PlayerToolbar
-              container={container}
-              movieId={movieId}
-              files={info.files}
-              fileIndex={fileIndex}
-              onFileChange={selectFile}
-              mode={mode}
-              transcodes={transcodes}
-              onLoadTranscodes={loadTranscodes}
-              onModeChange={next => {
-                startAt.current = videoRef.current?.currentTime ?? 0
-                setMode(next)
-              }}
-              tracks={tracks}
-              activeTrack={activeTrack}
-              onTrackChange={setActiveTrack}
-              onAddTrack={track => {
-                setTracks(current => [...current, track])
-                setActiveTrack(track.key)
-              }}
-            />
-          }
-        />
+        <div className="pointer-events-auto">
+          <ControlBar
+            api={api}
+            state={state}
+            resumeAt={resumeAt}
+            bookmarks={movieBookmarks}
+            fullscreen={fullscreen}
+            onNext={onNext}
+            onAddBookmark={() => {
+              const video = videoRef.current
+              if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return
+              addBookmark(movieId, video.currentTime, `高能时刻 #${movieBookmarks.length + 1}`)
+              announce(`已标记 ${formatTime(video.currentTime)}`)
+            }}
+            onFullscreen={toggleFullscreen}
+            menus={
+              <PlayerToolbar
+                container={container}
+                movieId={movieId}
+                files={info.files}
+                fileIndex={fileIndex}
+                onFileChange={selectFile}
+                mode={mode}
+                transcodes={transcodes}
+                onLoadTranscodes={loadTranscodes}
+                onModeChange={next => {
+                  startAt.current = videoRef.current?.currentTime ?? 0
+                  setMode(next)
+                }}
+                tracks={tracks}
+                activeTrack={activeTrack}
+                onTrackChange={setActiveTrack}
+                onAddTrack={track => {
+                  setTracks(current => [...current, track])
+                  setActiveTrack(track.key)
+                }}
+                subtitleShift={subtitleShift}
+                onSubtitleShift={next => {
+                  setSubtitleShift(next)
+                  announce(`字幕偏移 ${next > 0 ? `+${next.toFixed(1)}s` : `${next.toFixed(1)}s`}`)
+                }}
+              />
+            }
+          />
+        </div>
       </div>
+
+      {nextPartCountdown !== null && fileIndex + 1 < info.files.length ? (
+        <div className="absolute right-6 bottom-28 z-40 flex items-center gap-3 rounded-2xl border border-white/18 bg-black/75 px-4 py-3 text-white shadow-2xl backdrop-blur-xl">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-white/95">
+              即将连播第 {fileIndex + 2} 段（{nextPartCountdown}s）
+            </p>
+            <p className="max-w-52 truncate text-[11px] text-white/60">
+              {info.files[fileIndex + 1]?.name}
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="xs"
+            className="bg-white text-black hover:bg-white/90"
+            onClick={() => {
+              setNextPartCountdown(null)
+              selectFile(fileIndex + 1)
+            }}
+          >
+            立即播放
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className="text-white/75 hover:bg-white/10 hover:text-white"
+            onClick={() => setNextPartCountdown(null)}
+          >
+            取消
+          </Button>
+        </div>
+      ) : null}
+
+      {bossHidden ? (
+        <div
+          className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#f8fafc] p-8 text-slate-700"
+          onClick={() => setBossHidden(false)}
+        >
+          <div className="w-full max-w-2xl space-y-4 rounded-xl border border-slate-200 bg-white p-8 shadow-xs">
+            <div className="h-4 w-48 rounded bg-slate-200" />
+            <div className="space-y-2 pt-2">
+              <div className="h-3 w-full rounded bg-slate-100" />
+              <div className="h-3 w-5/6 rounded bg-slate-100" />
+              <div className="h-3 w-4/6 rounded bg-slate-100" />
+            </div>
+            <p className="pt-4 text-right font-mono text-[11px] text-slate-400">
+              点击任意处或按 Esc 返回播放
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       {failure ? (
         <div className="absolute inset-x-0 top-[6.25rem] bottom-0 z-10 flex items-start justify-center overflow-y-auto bg-black/55 px-4 pt-4 pb-24 backdrop-blur-sm sm:top-[7.25rem] sm:items-center sm:pb-8">
@@ -651,19 +815,11 @@ function Player({
       ) : null}
     </div>
   )
-
-  function selectFile(index: number) {
-    save()
-    retried.current = false
-    startAt.current = 0
-    setTranscodes(undefined)
-    setMode('direct')
-    setFileIndex(index)
-  }
 }
 
 // TextTrack objects carry no React key, so the player maps them back here.
 const trackKeys = new WeakMap<TextTrack, string>()
+const cueOrigins = new WeakMap<VTTCue, { start: number; end: number }>()
 
 export function formatTime(seconds: number) {
   const total = Math.floor(seconds)
@@ -673,16 +829,20 @@ export function formatTime(seconds: number) {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
 
-// Long titles keep the code and are cut short rather than covering the picture.
+// Centered cinema title matching the floating glass top bar.
 function PlayerTitle({ title }: { title: string }) {
   const [code, ...rest] = title.split(' ')
   const heading = rest.join(' ') || code
   return (
-    <div className="min-w-0 flex-1" title={title}>
-      <p className="truncate text-sm leading-5 font-medium text-white sm:text-sm">{heading}</p>
-      <p className="mt-0.5 truncate font-mono text-[10px] tracking-[0.08em] text-white/45">
-        {code}
+    <div className="min-w-0" title={title}>
+      <p className="truncate text-sm leading-5 font-medium text-white/95 drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
+        {heading}
       </p>
+      {rest.length > 0 ? (
+        <p className="mt-0.5 truncate font-mono text-[10px] tracking-[0.08em] text-white/55 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
+          {code}
+        </p>
+      ) : null}
     </div>
   )
 }

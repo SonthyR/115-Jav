@@ -43,6 +43,7 @@ type Dependencies struct {
 	EmbySubtitles  SubtitleSource
 	Avatars        AvatarSource
 	Bridge         BridgeManager
+	Notify         NotifyManager
 	Frontend       fs.FS
 	PublicURL      string
 	STRMToken      string
@@ -83,6 +84,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		bridgeGroup.GET("/115-jav.user.js", bridgeUserscriptHandler(deps.Bridge, deps.Access, deps.PublicURL))
 		bridgeAuthed := bridgeGroup.Group("", bridgeAuthMiddleware(deps.Bridge))
 		bridgeAuthed.GET("/ping", bridgePingHandler(deps))
+		bridgeAuthed.PUT("/preferences", bridgePreferencesUpdateHandler(deps.Bridge))
 		bridgeAuthed.POST("/states", bridgeStatesHandler(deps.Bridge))
 		bridgeAuthed.GET("/actor", bridgeActorHandler(deps.Bridge))
 		bridgeAuthed.POST("/offline", bridgeOfflineAddHandler(deps.Offline))
@@ -122,6 +124,9 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		if deps.Organize != nil {
 			bridgeAuthed.POST("/organize/run", organizeRunHandler(deps.Organize))
 		}
+		if deps.Library != nil && deps.Offline != nil {
+			bridgeAuthed.POST("/upgrade", bridgeUpgradeHandler(deps.Library, deps.Offline))
+		}
 	}
 
 	api := router.Group("/api", sameOriginMiddleware())
@@ -143,6 +148,8 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	settingsAPI.GET("/scraping", metadataSettingsHandler(deps.Metadata))
 	settingsAPI.PUT("/scraping", metadataUpdateHandler(deps.Metadata))
 	settingsAPI.GET("/system", dataInfoHandler(deps.Maintenance))
+	settingsAPI.GET("/backup", dataBackupDownloadHandler(deps.Maintenance))
+	settingsAPI.GET("/backups/:name", dataBackupItemDownloadHandler(deps.Maintenance))
 	settingsAPI.DELETE("/cache", dataClearCacheHandler(deps.Maintenance))
 	settingsAPI.GET("/network", networkHandler(deps.Network))
 	settingsAPI.PUT("/network", networkUpdateHandler(deps.Network))
@@ -163,10 +170,27 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		settingsAPI.POST("/bridge/token", bridgeRotateTokenHandler(deps.Bridge, deps.PublicURL))
 		settingsAPI.DELETE("/bridge/ignored", bridgeClearIgnoredHandler(deps.Bridge))
 	}
+	if deps.Notify != nil {
+		settingsAPI.GET("/notify", notifyConfigHandler(deps.Notify))
+		settingsAPI.PUT("/notify", notifyUpdateHandler(deps.Notify))
+		settingsAPI.POST("/notify/test", notifyTestHandler(deps.Notify))
+	}
 
 	protected.GET("/library/movies", libraryMoviesHandler(deps.Library))
+	protected.GET("/library/audit", noStore(), libraryAuditHandler(deps.Library))
+	protected.POST("/library/audit/files/delete", libraryDeleteAuditFilesHandler(deps.Library))
+	protected.GET("/library/insights", noStore(), libraryInsightsHandler(deps.Library))
+	protected.GET("/library/upgrades", noStore(), libraryUpgradesHandler(deps.Library))
+	protected.DELETE("/library/upgrades", libraryUpgradeClearHandler(deps.Library))
+	protected.DELETE("/library/upgrades/:id", libraryUpgradeCancelHandler(deps.Library))
+	protected.GET("/library/random", noStore(), libraryRandomHandler(deps.Library))
+	protected.GET("/library/subtitles/batch", noStore(), librarySubtitleBatchStateHandler(deps.Library))
+	protected.POST("/library/subtitles/batch", librarySubtitleBatchStartHandler(deps.Library))
+	protected.DELETE("/library/subtitles/batch", librarySubtitleBatchCancelHandler(deps.Library))
 	protected.GET("/library/movies/:id", libraryMovieHandler(deps.Library))
 	protected.DELETE("/library/movies/:id", libraryMovieDeleteHandler(deps.Library))
+	protected.POST("/library/movies/:id/files/keep", libraryKeepFileHandler(deps.Library))
+	protected.POST("/library/movies/:id/upgrade", libraryMovieUpgradeHandler(deps.Library, deps.Offline))
 	protected.POST("/library/movies/:id/scrape", libraryMovieScrapeHandler(deps.Library))
 	protected.GET("/library/movies/:id/previews/:index", libraryPreviewHandler(deps.Library, deps.Metadata))
 	protected.POST("/library/scan", libraryScanHandler(deps.Library, deps.Emby))
@@ -215,6 +239,9 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	protected.GET("/tasks/events", taskEventsHandler(deps.Tasks))
 	protected.GET("/offline/tasks", noStore(), offlineActivityHandler(deps.Offline))
 	protected.POST("/offline/manual", offlineManualHandler(deps.Offline))
+	protected.GET("/offline/blacklist", noStore(), offlineBlacklistHandler(deps.Offline))
+	protected.DELETE("/offline/blacklist", offlineClearBlacklistHandler(deps.Offline))
+	protected.DELETE("/offline/blacklist/:hash", offlineRemoveBlacklistHandler(deps.Offline))
 	protected.POST("/offline/tasks/:id/cancel", offlineControlHandler(deps.Offline, false))
 	protected.POST("/offline/tasks/:id/next", offlineControlHandler(deps.Offline, true))
 

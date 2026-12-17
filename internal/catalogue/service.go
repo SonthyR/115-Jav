@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	javdbDeviceSetting  = "javdb.device_uuid"
-	javdbRouteSetting   = "javdb.route"
-	javdbAccountSetting = "javdb.account"
+	javdbDeviceSetting     = "javdb.device_uuid"
+	javdbDeviceAuthSetting = "javdb.device_auth"
+	javdbRouteSetting      = "javdb.route"
+	javdbAccountSetting    = "javdb.account"
 )
 
 type persistedRoute struct {
@@ -45,7 +46,11 @@ type Service struct {
 	persistRouteMu sync.Mutex
 	// Used only to avoid redundant database writes; live state belongs to JavDB.
 	lastSavedRoute persistedRoute
+	onAuthExpired  func()
 }
+
+// SetOnAuthExpired registers a callback fired when JavDB rejects the saved token.
+func (service *Service) SetOnAuthExpired(fn func()) { service.onAuthExpired = fn }
 
 // New creates the lazy JavDB client and restores/persists device UUID, route and
 // account settings. A stored account wins over the credentials supplied from
@@ -80,12 +85,18 @@ func New(
 		account = stored
 	}
 
+	device, _, err := database.LoadSetting[javdb.DeviceCredentials](ctx, db, javdbDeviceAuthSetting)
+	if err != nil {
+		return nil, err
+	}
+
 	route, _, err := database.LoadSetting[persistedRoute](ctx, db, javdbRouteSetting)
 	if err != nil {
 		return nil, err
 	}
 	client, err := javdb.New(javdb.Options{
 		DeviceUUID:    deviceUUID,
+		Device:        device,
 		Proxy:         proxy,
 		CachedHost:    route.Host,
 		CachedLatency: time.Duration(route.LatencyMS) * time.Millisecond,
@@ -94,6 +105,13 @@ func New(
 	if err != nil {
 		return nil, err
 	}
+	client.SetDevicePersister(func(creds javdb.DeviceCredentials) {
+		saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := database.SaveSetting(saveCtx, db, javdbDeviceAuthSetting, creds); err != nil {
+			slog.Warn("failed to persist JavDB JD2 device credentials", "error", err)
+		}
+	})
 
 	service := newService(db, client, supplement, local, route)
 	service.proxy = proxy
@@ -328,6 +346,9 @@ func (service *Service) Tags(ctx context.Context, zone domain.Zone) ([]domain.Ta
 func (service *Service) ResolveMovieID(ctx context.Context, code string) (string, error) {
 	id, err := service.javdb.ResolveMovieID(ctx, code)
 	if err != nil {
+		if errors.Is(err, javdb.ErrCaptchaRequired) && service.onAuthExpired != nil {
+			service.onAuthExpired()
+		}
 		return "", fmt.Errorf("resolve JavDB movie ID: %w", err)
 	}
 	if err := service.persistActiveRoute(ctx); err != nil {

@@ -25,8 +25,8 @@ export function ActorCatalogue({
   name: string
   javdbID: string
   page: number
-  header: ReactNode
-  actions: ReactNode
+  header?: ReactNode
+  actions?: ReactNode
   onPageChange: (page: number) => void
 }) {
   const [main, setMain] = useState('')
@@ -43,9 +43,14 @@ export function ActorCatalogue({
   })
   return (
     <AppPage>
-      <PageHeader title={name} description="演员在 JavDB 上的作品，按发行日期从新到旧">
-        {actions}
-        {mainOptions.length > 0 ? (
+      {header ?? (
+        <PageHeader title={name} description="演员在 JavDB 上的作品，按发行日期从新到旧">
+          {actions}
+        </PageHeader>
+      )}
+      {mainOptions.length > 0 ? (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">JavDB 作品列表（按发行日期从新到旧）</p>
           <CommonFilterSelect
             options={mainOptions}
             value={main}
@@ -54,9 +59,8 @@ export function ActorCatalogue({
               onPageChange(1)
             }}
           />
-        ) : null}
-      </PageHeader>
-      {header}
+        </div>
+      ) : null}
       <DiscoverResults
         movies={movies.data}
         loading={movies.isPending}

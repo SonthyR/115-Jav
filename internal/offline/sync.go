@@ -30,6 +30,9 @@ func (service *Service) Sync(ctx context.Context) error {
 		if errors.Is(err, drive.ErrMediaDirectoryRequired) {
 			return nil
 		}
+		if errors.Is(err, pan.ErrUnauthorized) && service.onPanAuth != nil {
+			service.onPanAuth()
+		}
 		return err
 	}
 
@@ -85,6 +88,9 @@ func (service *Service) Sync(ctx context.Context) error {
 				// Keep syncing other tasks and retry this one on the next poll.
 				delete(wanted, key)
 				if err := service.UpdateTask(ctx, sess, record, download); err != nil {
+					if errors.Is(err, pan.ErrUnauthorized) && service.onPanAuth != nil {
+						service.onPanAuth()
+					}
 					if errors.Is(err, drive.ErrSourceChanged) || errors.Is(err, pan.ErrUnauthorized) {
 						return false, err
 					}
@@ -190,6 +196,9 @@ func (service *Service) UpdateTask(ctx context.Context, sess drive.Session, reco
 	})
 	if err != nil {
 		return fmt.Errorf("update offline task %d: %w", record.ID, err)
+	}
+	if remote.Status == -1 {
+		service.recordBlacklist(ctx, record.Code, "115 离线下载失败", currentHash(record), record.InfoHash)
 	}
 	if notify {
 		service.tasks.NotifyOfflineChanged()

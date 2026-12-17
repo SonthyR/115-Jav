@@ -11,7 +11,7 @@ import (
 
 const (
 	appVersion       = "official"
-	appVersionNumber = "1.9.43"
+	appVersionNumber = "1.9.44"
 	userAgent        = "Dart/3.14 (dart:io)"
 	defaultLanguage  = "zh-TW"
 	defaultTimeout   = 20 * time.Second
@@ -37,11 +37,18 @@ type Captcha struct {
 // or its token was rejected and a fresh captcha login is required.
 var ErrCaptchaRequired = domain.E(domain.KindUnauthorized, "JavDB 登录已失效，请在「设置 → JavDB 账号」输入验证码重新登录", nil)
 
+// DeviceCredentials are issued by JavDB when registering an App API device.
+type DeviceCredentials struct {
+	DeviceID     string `json:"device_id"`
+	DeviceSecret string `json:"device_secret"`
+}
+
 // Options configures the JavDB App API client.
 type Options struct {
 	CachedHost    string
 	CachedLatency time.Duration
 	DeviceUUID    string
+	Device        DeviceCredentials
 	Proxy         *netx.ProxyManager
 	Timeout       time.Duration
 	Credentials   Credentials

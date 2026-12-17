@@ -63,7 +63,7 @@ export function Row({
         <div
           ref={scroller}
           onScroll={measure}
-          className="-mx-5 flex snap-x scroll-px-5 [scrollbar-width:none] gap-3.5 overflow-x-auto px-5 pb-1 md:-mx-12 md:scroll-px-12 md:px-12 [&::-webkit-scrollbar]:hidden"
+          className="-mx-5 flex snap-x scroll-px-5 [scrollbar-width:none] gap-3.5 overflow-x-auto px-5 pb-1 md:-mx-10 md:scroll-px-10 md:px-10 [&::-webkit-scrollbar]:hidden"
         >
           {children}
         </div>
@@ -92,15 +92,15 @@ function PageButton({
       tabIndex={-1}
       onClick={onClick}
       className={cn(
-        'absolute top-0 bottom-1 z-10 hidden w-16 items-center opacity-0 transition-opacity duration-200 group-hover/row:opacity-100 motion-reduce:transition-none [@media(hover:hover)]:flex',
+        'absolute top-0 bottom-1 z-20 hidden w-16 items-center opacity-0 transition-opacity duration-200 group-hover/row:opacity-100 motion-reduce:transition-none [@media(hover:hover)]:flex',
         side === 'left'
-          ? '-left-5 justify-start bg-linear-to-r from-background via-background/90 to-transparent pl-1 md:-left-12'
-          : '-right-5 justify-end bg-linear-to-l from-background via-background/90 to-transparent pr-1 md:-right-12',
+          ? '-left-5 justify-start bg-linear-to-r from-background/95 via-background/60 to-transparent pl-2 md:-left-10 md:pl-3'
+          : '-right-5 justify-end bg-linear-to-l from-background/95 via-background/60 to-transparent pr-2 md:-right-10 md:pr-3',
         hidden && 'pointer-events-none group-hover/row:opacity-0'
       )}
     >
-      <span className="flex size-10 items-center justify-center rounded-full border border-border bg-background/85 text-foreground backdrop-blur-md transition-colors hover:border-foreground/40">
-        <Icon className="size-[18px]" strokeWidth={1.5} />
+      <span className="flex size-10 items-center justify-center rounded-full border border-white/18 bg-black/55 text-white shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-xl transition-transform hover:scale-105 hover:bg-black/75">
+        <Icon className="size-5" strokeWidth={1.75} />
       </span>
     </button>
   )

@@ -11,10 +11,12 @@ const swipeThreshold = 24
 // Swiping across the whole video moves this many seconds.
 const swipeRange = 180
 const seekStep = 10
+const holdDelay = 450
 
 type Hint =
   | { kind: 'tap'; side: 'left' | 'right'; seconds: number }
   | { kind: 'swipe'; target: number; delta: number }
+  | { kind: 'boost'; rate: number }
 
 // The layer over the picture and under the controls. A mouse click plays or
 // pauses and a double click goes fullscreen. A tap shows or hides the
@@ -38,10 +40,24 @@ export function PlayerSurface({
   const [hint, setHint] = useState<Hint>()
   const hideTimer = useRef(0)
   const singleTimer = useRef(0)
+  const holdTimer = useRef(0)
+  const boostPrevRate = useRef<number | null>(null)
   const last = useRef({ time: 0, side: 'middle' as Side, streak: 0 })
   const touch = useRef<{ x: number; y: number; start: number; swiping: boolean; target: number }>(
     undefined
   )
+
+  const clearBoost = () => {
+    window.clearTimeout(holdTimer.current)
+    if (boostPrevRate.current !== null) {
+      const video = api.element()
+      if (video) video.playbackRate = boostPrevRate.current
+      boostPrevRate.current = null
+      setHint(undefined)
+      return true
+    }
+    return false
+  }
 
   const show = (next: Hint, linger = 700) => {
     setHint(next)
@@ -57,7 +73,19 @@ export function PlayerSurface({
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     const video = api.element()
-    if (event.pointerType === 'mouse' || !video) return
+    if (!video) return
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    if (!video.paused) {
+      window.clearTimeout(holdTimer.current)
+      holdTimer.current = window.setTimeout(() => {
+        const active = api.element()
+        if (!active || active.paused) return
+        boostPrevRate.current = active.playbackRate
+        active.playbackRate = Math.max(2, active.playbackRate)
+        show({ kind: 'boost', rate: active.playbackRate }, 60_000)
+      }, holdDelay)
+    }
+    if (event.pointerType === 'mouse') return
     touch.current = {
       x: event.clientX,
       y: event.clientY,
@@ -75,6 +103,7 @@ export function PlayerSurface({
     const dy = event.clientY - current.y
     if (!current.swiping) {
       if (Math.abs(dx) < swipeThreshold || Math.abs(dx) < Math.abs(dy) * 1.5) return
+      clearBoost()
       current.swiping = true
       event.currentTarget.setPointerCapture(event.pointerId)
     }
@@ -87,6 +116,7 @@ export function PlayerSurface({
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     const current = touch.current
     touch.current = undefined
+    if (clearBoost()) return
     if (current?.swiping) {
       api.seekTo(current.target)
       show({ kind: 'swipe', target: current.target, delta: current.target - current.start }, 500)
@@ -134,7 +164,10 @@ export function PlayerSurface({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={() => (touch.current = undefined)}
+      onPointerCancel={() => {
+        touch.current = undefined
+        clearBoost()
+      }}
     >
       {hint ? <HintView hint={hint} /> : null}
     </div>
@@ -144,6 +177,16 @@ export function PlayerSurface({
 type Side = 'left' | 'right' | 'middle'
 
 function HintView({ hint }: { hint: Hint }) {
+  if (hint.kind === 'boost') {
+    return (
+      <div className="pointer-events-none absolute top-18 left-1/2 -translate-x-1/2">
+        <p className="flex items-center gap-1.5 rounded-full border border-white/15 bg-black/72 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md">
+          <FastForwardIcon className="size-3.5 fill-current text-amber-300" />
+          {hint.rate.toFixed(1)}x 倍速播放中
+        </p>
+      </div>
+    )
+  }
   if (hint.kind === 'swipe') {
     return (
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center">

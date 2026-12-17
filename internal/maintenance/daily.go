@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ppxb/miyabi/internal/domain"
 	"github.com/ppxb/miyabi/internal/ent/metadatacache"
 )
 
@@ -117,4 +118,39 @@ func (service *Service) Backups() ([]Backup, error) {
 	// Names carry the date, so they sort chronologically.
 	slices.SortFunc(backups, func(a, b Backup) int { return strings.Compare(b.Name, a.Name) })
 	return backups, nil
+}
+
+// Snapshot writes a consistent point-in-time copy of the live database into a
+// temporary directory and returns its path plus a cleanup callback.
+func (service *Service) Snapshot(ctx context.Context) (string, func(), error) {
+	if service.backup == nil {
+		return "", nil, domain.E(domain.KindNotFound, "当前环境不支持导出数据库快照", nil)
+	}
+	tmpDir, err := os.MkdirTemp("", "miyabi-snapshot-*")
+	if err != nil {
+		return "", nil, fmt.Errorf("create snapshot temp dir: %w", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(tmpDir) }
+	target := filepath.Join(tmpDir, "miyabi.db")
+	if err := service.backup(ctx, target); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("create database snapshot: %w", err)
+	}
+	return target, cleanup, nil
+}
+
+// BackupFile validates a daily backup filename and returns its on-disk path.
+func (service *Service) BackupFile(name string) (string, error) {
+	if name == "" || filepath.Base(name) != name || !strings.HasPrefix(name, backupPrefix) || !strings.HasSuffix(name, backupSuffix) {
+		return "", domain.E(domain.KindInvalid, "无效的备份文件名", nil)
+	}
+	path := filepath.Join(service.directory, backupDirectory, name)
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) || (err == nil && info.IsDir()) {
+		return "", domain.E(domain.KindNotFound, "备份文件不存在", nil)
+	}
+	if err != nil {
+		return "", fmt.Errorf("stat backup file: %w", err)
+	}
+	return path, nil
 }

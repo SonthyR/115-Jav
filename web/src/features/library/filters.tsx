@@ -1,4 +1,4 @@
-import { SearchIcon, XIcon } from 'lucide-react'
+import { RotateCcwIcon, SearchIcon, XIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { useLite } from '@/api/auth'
@@ -7,6 +7,7 @@ import type {
   LibraryFilter,
   LibraryProblem,
   LibrarySort,
+  LibrarySubtitle,
   LibraryWatched
 } from '@/api/library'
 import { cn } from 'cn'
@@ -23,6 +24,13 @@ const watchedLabels: Record<LibraryWatched | 'all', string> = {
   all: '看过与否',
   no: '没看过',
   yes: '看过'
+}
+
+const subtitleLabels: Record<LibrarySubtitle | 'all', string> = {
+  all: '字幕状态',
+  has: '有中字/外挂',
+  external: '有外挂字幕',
+  missing: '缺字幕'
 }
 
 export const problemLabels: Record<LibraryProblem, string> = {
@@ -75,10 +83,39 @@ export function LibraryFilters({
     return () => clearTimeout(timer)
   }, [text, filter.q])
 
+  const effectiveSubtitle: LibrarySubtitle | 'all' =
+    filter.subtitle ?? (filter.chinese ? 'has' : 'all')
+  const hasActiveFilters = Boolean(
+    filter.q ||
+    filter.chinese ||
+    filter.subtitle ||
+    filter.watched ||
+    filter.problem ||
+    (locked !== 'actor' && filter.actor) ||
+    (locked !== 'maker' && filter.maker) ||
+    (locked !== 'series' && filter.series) ||
+    (locked !== 'tag' && filter.tag) ||
+    (locked !== 'year' && filter.year)
+  )
+
+  function clearAllFilters() {
+    setText('')
+    emitted.current = ''
+    const preserved: LibraryFilter = {}
+    if (filter.sort) preserved.sort = filter.sort
+    if (filter.collection) preserved.collection = filter.collection
+    if (locked === 'actor' && filter.actor) preserved.actor = filter.actor
+    if (locked === 'maker' && filter.maker) preserved.maker = filter.maker
+    if (locked === 'series' && filter.series) preserved.series = filter.series
+    if (locked === 'tag' && filter.tag) preserved.tag = filter.tag
+    if (locked === 'year' && filter.year) preserved.year = filter.year
+    onChange(preserved)
+  }
+
   return (
     <div className="space-y-3.5 border-y border-border py-4">
       <div className="flex items-center gap-2.5">
-        <label className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-full border border-border bg-card/55 px-3.5 transition-colors focus-within:border-foreground/35 sm:h-9 sm:max-w-[340px]">
+        <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full border border-border bg-card/55 px-3.5 transition-colors focus-within:border-foreground/35 sm:h-9 sm:max-w-[340px]">
           <SearchIcon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
           <input
             value={text}
@@ -87,6 +124,20 @@ export function LibraryFilters({
             className="min-w-0 flex-1 bg-transparent text-xs tracking-wide outline-none placeholder:text-muted-foreground/75"
             onChange={event => setText(event.target.value)}
           />
+          {text ? (
+            <button
+              type="button"
+              title="清空搜索"
+              className="rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              onClick={() => {
+                setText('')
+                emitted.current = ''
+                onChange({ ...filter, q: undefined })
+              }}
+            >
+              <XIcon className="size-3.5" />
+            </button>
+          ) : null}
         </label>
         <span className="ml-auto shrink-0 font-mono text-[11px] tracking-[0.04em] text-muted-foreground tabular-nums">
           {total === undefined ? null : `共 ${total} 部`}
@@ -99,14 +150,17 @@ export function LibraryFilters({
         />
       </div>
       <div className="-mx-4 flex [scrollbar-width:none] items-center gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0">
-        <button
-          type="button"
-          aria-pressed={!!filter.chinese}
-          className={chipClass(filter.chinese ? 'on' : 'off')}
-          onClick={() => onChange({ ...filter, chinese: filter.chinese ? undefined : true })}
-        >
-          中字
-        </button>
+        <ChoiceChip
+          value={effectiveSubtitle}
+          choices={subtitleLabels}
+          onChange={subtitle =>
+            onChange({
+              ...filter,
+              chinese: undefined,
+              subtitle: subtitle === 'all' ? undefined : subtitle
+            })
+          }
+        />
         {lite ? null : (
           <ChoiceChip
             value={filter.watched ?? 'all'}
@@ -129,6 +183,16 @@ export function LibraryFilters({
         ) : null}
         <span className="mx-1 h-4 w-px shrink-0 bg-foreground/15" />
         <FacetFilters filter={filter} locked={locked} onChange={onChange} />
+        {hasActiveFilters ? (
+          <button
+            type="button"
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            onClick={clearAllFilters}
+          >
+            <RotateCcwIcon className="size-3" />
+            重置筛选
+          </button>
+        ) : null}
       </div>
     </div>
   )

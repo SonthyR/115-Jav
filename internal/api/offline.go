@@ -81,3 +81,44 @@ func offlineManualHandler(manager OfflineManager) gin.HandlerFunc {
 		respond(c, gin.H{"results": results}, err)
 	}
 }
+
+type offlineBlacklistManager interface {
+	Blacklist(context.Context) ([]offline.BlacklistedMagnet, error)
+	RemoveBlacklist(context.Context, string) error
+	ClearBlacklist(context.Context) error
+}
+
+func offlineBlacklistHandler(manager OfflineManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		bm, ok := manager.(offlineBlacklistManager)
+		if !ok {
+			respond(c, []offline.BlacklistedMagnet{}, nil)
+			return
+		}
+		items, err := bm.Blacklist(c.Request.Context())
+		respond(c, items, err)
+	}
+}
+
+func offlineClearBlacklistHandler(manager OfflineManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		bm, ok := manager.(offlineBlacklistManager)
+		if !ok {
+			c.Error(domain.E(domain.KindNotFound, "不支持黑名单管理", nil))
+			return
+		}
+		respond(c, gin.H{"cleared": true}, bm.ClearBlacklist(c.Request.Context()))
+	}
+}
+
+func offlineRemoveBlacklistHandler(manager OfflineManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		bm, ok := manager.(offlineBlacklistManager)
+		if !ok {
+			c.Error(domain.E(domain.KindNotFound, "不支持黑名单管理", nil))
+			return
+		}
+		hash := c.Param("hash")
+		respond(c, gin.H{"removed": true}, bm.RemoveBlacklist(c.Request.Context(), hash))
+	}
+}

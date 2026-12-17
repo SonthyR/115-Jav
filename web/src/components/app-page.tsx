@@ -18,13 +18,13 @@ export function AppPage({
 }: AppPageProps) {
   return (
     <main
-      className={cn(
-        'relative flex min-h-dvh flex-col bg-background pt-8 pb-24 sm:pt-12',
-        className
-      )}
+      className={cn('relative flex min-h-dvh flex-col bg-background pt-6 pb-20 sm:pt-8', className)}
     >
       <div
-        className={cn('mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-4', contentClassName)}
+        className={cn(
+          'mx-auto flex w-full max-w-[1360px] flex-1 flex-col gap-6 px-4 sm:px-6',
+          contentClassName
+        )}
       >
         {children}
       </div>

@@ -4,12 +4,13 @@ import { type PropsWithChildren, useEffect, useState } from 'react'
 
 import { useLite } from '@/api/auth'
 import { isTaskActive, useTasks } from '@/api/tasks'
+import { CommandPalette } from '@/components/command-palette'
 import { ManageRail } from '@/components/manage-rail'
+import { ThemeToggle } from '@/components/theme-toggle'
 import { Toaster } from '@/components/ui/sonner'
 import { DownloadIndicator } from '@/features/downloads/download-indicator'
 import { TaskEventsProvider } from '@/features/tasks/task-events'
 import { TaskNotifications } from '@/features/tasks/task-notifications'
-import { WatchSearchBox } from '@/features/watch/search-box'
 import { cn } from 'cn'
 
 type Tab = { label: string; to: string }
@@ -32,11 +33,12 @@ const SECTIONS: Section[] = [
     label: '片库',
     icon: LayoutGridIcon,
     to: '/browse',
-    paths: ['/browse', '/actors', '/collections', '/movie'],
+    paths: ['/browse', '/actors', '/collections', '/insights', '/movie'],
     tabs: [
       { label: '影片', to: '/browse' },
       { label: '演员', to: '/actors' },
-      { label: '收藏夹', to: '/collections' }
+      { label: '收藏夹', to: '/collections' },
+      { label: '数据画像', to: '/insights' }
     ]
   },
   {
@@ -101,7 +103,7 @@ export function AppLayout({ children }: PropsWithChildren) {
             clear ? 'border-transparent' : 'border-border bg-background/85 backdrop-blur-xl'
           )}
         >
-          <div className="mx-auto flex h-[60px] max-w-6xl items-center gap-3 px-4 md:grid md:grid-cols-[1fr_auto_1fr]">
+          <div className="mx-auto flex h-[56px] max-w-[1360px] items-center gap-3 px-4 sm:px-6 md:grid md:grid-cols-[1fr_auto_1fr]">
             <Link
               to={sections[0]!.to}
               className="shrink-0 text-[15px] font-semibold tracking-[0.14em]"
@@ -128,15 +130,16 @@ export function AppLayout({ children }: PropsWithChildren) {
                 </Link>
               ))}
             </nav>
-            <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1 md:ml-0">
-              <WatchSearchBox />
+            <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1.5 md:ml-0">
+              <CommandPalette />
+              <ThemeToggle />
               <DownloadIndicator />
             </div>
           </div>
           {tabs ? (
             <nav
               className={cn(
-                'mx-auto flex max-w-6xl [scrollbar-width:none] gap-7 overflow-x-auto px-4',
+                'mx-auto flex max-w-[1360px] [scrollbar-width:none] gap-6 overflow-x-auto px-4 sm:px-6',
                 management && 'md:hidden'
               )}
             >
@@ -145,7 +148,7 @@ export function AppLayout({ children }: PropsWithChildren) {
                   key={tab.to}
                   to={tab.to}
                   className={cn(
-                    'relative shrink-0 pt-1 pb-3 text-sm tracking-wide text-muted-foreground transition-colors hover:text-foreground',
+                    'relative shrink-0 pt-0.5 pb-2.5 text-sm tracking-wide text-muted-foreground transition-colors hover:text-foreground',
                     tab.to === pathname &&
                       'text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-gold'
                   )}
@@ -157,7 +160,7 @@ export function AppLayout({ children }: PropsWithChildren) {
           ) : null}
         </header>
         {management ? (
-          <div className="mx-auto grid w-full max-w-6xl md:grid-cols-[188px_minmax(0,1fr)]">
+          <div className="mx-auto grid w-full max-w-[1360px] md:grid-cols-[204px_minmax(0,1fr)]">
             <ManageRail />
             <div className="min-w-0">{children}</div>
           </div>

@@ -33,6 +33,7 @@ import (
 	"github.com/ppxb/miyabi/internal/monitor"
 	"github.com/ppxb/miyabi/internal/network"
 	"github.com/ppxb/miyabi/internal/netx"
+	"github.com/ppxb/miyabi/internal/notify"
 	"github.com/ppxb/miyabi/internal/offline"
 	"github.com/ppxb/miyabi/internal/organize"
 	"github.com/ppxb/miyabi/internal/strm"
@@ -135,6 +136,24 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 	monitorSvc := monitor.New(store.Client, catalogueSvc, offlineSvc, taskSvc)
 	subtitleFinder := subtitle.NewFinder(networkSvc.ProxyManager())
 	subtitleSvc := subtitle.NewService(store.Client, subtitleFinder)
+	libSvc.SetSubtitleExporter(subtitleSvc)
+	notifySvc, err := notify.New(ctx, store.Client, networkSvc.ProxyManager(), logger)
+	if err != nil {
+		metadataSvc.Close()
+		catalogueSvc.Close()
+		driveSvc.Close()
+		_ = store.Close()
+		return nil, fmt.Errorf("initialize notify service: %w", err)
+	}
+	catalogueSvc.SetOnAuthExpired(func() {
+		notifySvc.SendAsync(notify.EventJavDBAuth, "JavDB 登录已失效", "JavDB 登录凭证已过期或失效，请前往「设置 → JavDB 账号」输入图形验证码重新登录。")
+	})
+	offlineSvc.SetOnExhausted(func(code, reason string) {
+		notifySvc.SendAsync(notify.EventOfflineFailed, "离线换源失败："+code, "已尝试所有候选磁力仍未成功："+reason)
+	})
+	offlineSvc.SetOnPanAuth(func() {
+		notifySvc.SendAsync(notify.EventPanAuth, "115 网盘登录已失效", "115 会话已过期，请前往「设置 → 115 网盘」重新扫码登录。")
+	})
 	gfriendsClient := gfriends.New(cfg.DataDir, &http.Client{
 		Timeout:   30 * time.Second,
 		Transport: netx.NewTransport(networkSvc.ProxyManager()),
@@ -192,8 +211,36 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 
 	pools := newTaskPools(taskSvc, logger)
 	organizer := organize.New(store.Client, driveSvc, metadataSvc, libSvc, taskSvc.WakePool)
+	organizer.SetUpgradeMatcher(libSvc.IsPendingUpgrade)
+	libSvc.SetOnUpgradeDone(func(rec library.UpgradeRecord) {
+		body := rec.OldSummary
+		if rec.NewSummary != "" {
+			body += " → " + rec.NewSummary
+		}
+		notifySvc.SendAsync(notify.EventOrganizeSuccess, "洗版升级完成："+rec.Code, "旧版已自动移入 115 回收站\n"+body)
+	})
 	offlineSvc.SetPlacer(organizer)
 	organizer.SetNotify(taskSvc.NotifyOrganizeChanged)
+	organizer.SetOnEntry(func(entry organize.Entry) {
+		switch entry.Status {
+		case "done":
+			title := "整理入库成功"
+			if entry.Code != "" {
+				title += "：" + entry.Code
+			}
+			body := entry.Target
+			if body == "" {
+				body = entry.Source
+			}
+			notifySvc.SendAsync(notify.EventOrganizeSuccess, title, body)
+		case "failed":
+			title := "整理失败"
+			if entry.Code != "" {
+				title += "：" + entry.Code
+			}
+			notifySvc.SendAsync(notify.EventOrganizeFailed, title, entry.Source+"\n"+entry.Detail)
+		}
+	})
 	organizer.SetSync(func(ctx context.Context) error {
 		_, err := libSvc.StartScan(ctx)
 		return err
@@ -225,6 +272,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 		_ = store.Close()
 		return nil, fmt.Errorf("initialize bridge service: %w", err)
 	}
+	bridgeSvc.SetUpgradeChecker(libSvc.IsPendingUpgrade)
 	var embyLibrary api.EmbyLibrary = libSvc
 	if cfg.Lite {
 		embyLibrary = nil
@@ -255,6 +303,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 		Transcoder:     relay,
 		Avatars:        gfriendsClient,
 		Bridge:         bridgeSvc,
+		Notify:         notifySvc,
 		Frontend:       miyabi.Frontend(),
 		PublicURL:      cfg.PublicURL,
 		STRMToken:      cfg.STRMToken,

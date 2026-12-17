@@ -445,3 +445,68 @@ func TestPlaceLeavesAFailedInboxDownloadForTheOrganizer(t *testing.T) {
 		t.Fatalf("library = %v", got)
 	}
 }
+
+func TestPlaceFallsBackToKnownOfflineCodeWhenFilenameLacksOrManglesCode(t *testing.T) {
+	h := newHarness(t, fakeResolver{
+		"GLOD-154": {{Name: "未知演员"}},
+		"CEAD-058": {{Name: "奥菜杏奈"}},
+	}, nil)
+
+	ova := h.files.dir(h.inbox, "[ばにぃうぉ～か～]OVA義姉はヤンママ授乳中")
+	h.files.add(ova, "ep01.mp4", 400<<20)
+	if _, err := h.service.Place(t.Context(), ova, "GLOD-154"); err != nil {
+		t.Fatalf("place OVA without code: %v", err)
+	}
+
+	mangled := h.files.dir(h.inbox, "CEAD058AVI")
+	h.files.add(mangled, "ya-88.avi", gb)
+	if _, err := h.service.Place(t.Context(), mangled, "CEAD-058"); err != nil {
+		t.Fatalf("place mangled code: %v", err)
+	}
+
+	want := []string{
+		"奥菜杏奈/CEAD-058/CEAD-058.avi",
+		"未知演员/GLOD-154/GLOD-154.mp4",
+	}
+	if got := h.files.paths("lib"); !slices.Equal(got, want) {
+		t.Fatalf("library = %v, want %v", got, want)
+	}
+}
+
+type refCaptureResolver struct {
+	got domain.MovieRef
+}
+
+func (r *refCaptureResolver) Resolve(_ context.Context, ref domain.MovieRef) (domain.MovieMetadata, error) {
+	r.got = ref
+	if ref.JavDBID == "" {
+		return domain.MovieMetadata{}, errors.New("JavDB 同番号对应多个影片")
+	}
+	return domain.MovieMetadata{
+		Detail: domain.MovieDetail{
+			Movie: domain.Movie{
+				Code:   ref.Code,
+				Actors: []domain.Actor{{Name: "藤井蘭々"}},
+			},
+		},
+	}, nil
+}
+
+func TestOrganizeUsesKnownJavDBIDForAmbiguousCode(t *testing.T) {
+	resolver := &refCaptureResolver{}
+	h := newHarness(t, fakeResolver{}, nil)
+	h.service.metadata = resolver
+	h.service.db.Movie.Create().SetCode("FNS-004").SetJavdbID("Rk6nEK").SaveX(t.Context())
+
+	folder := h.files.dir(h.inbox, "FNS-004")
+	h.files.add(folder, "FNS-004.mp4", gb)
+	if _, err := h.service.Place(t.Context(), folder, "FNS-004"); err != nil {
+		t.Fatalf("place ambiguous code with known javdb_id: %v", err)
+	}
+	if resolver.got.JavDBID != "Rk6nEK" {
+		t.Fatalf("expected JavDBID Rk6nEK to be passed to metadata resolver, got %+v", resolver.got)
+	}
+	if got := h.files.paths("lib"); !slices.Equal(got, []string{"藤井蘭々/FNS-004/FNS-004.mp4"}) {
+		t.Fatalf("library = %v", got)
+	}
+}

@@ -35,6 +35,15 @@ func (service *Service) Add(ctx context.Context, movieID, hash string) (domain.O
 		if err != nil {
 			return domain.OfflineSubmission{}, err
 		}
+		if blocked := service.blacklistSet(ctx); len(blocked) > 0 {
+			filtered := make([]domain.Magnet, 0, len(magnets))
+			for _, candidate := range magnets {
+				if !blocked[strings.ToLower(candidate.Hash)] {
+					filtered = append(filtered, candidate)
+				}
+			}
+			magnets = filtered
+		}
 		best, found := magnet.NewPicker(prefs).Pick(magnets)
 		if !found {
 			return domain.OfflineSubmission{}, ErrNoPreferredMagnet

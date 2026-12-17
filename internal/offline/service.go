@@ -51,10 +51,18 @@ type Service struct {
 	operations    offlineOperations
 	now           func() time.Time
 	policy        recoveryPolicy
+	onExhausted   func(code, reason string)
+	onPanAuth     func()
 }
 
 // SetPlacer organizes finished downloads before they are scanned.
 func (service *Service) SetPlacer(placer Placer) { service.placer = placer }
+
+// SetOnExhausted registers a callback fired when auto-failover exhausts all magnet candidates.
+func (service *Service) SetOnExhausted(fn func(code, reason string)) { service.onExhausted = fn }
+
+// SetOnPanAuth registers a callback fired when 115 reports an unauthorized session.
+func (service *Service) SetOnPanAuth(fn func()) { service.onPanAuth = fn }
 
 // New creates a new offline download management service.
 func New(database *ent.Client, catalogue Catalogue, drive *drive.Drive, tasks *tasks.Service, library Library, submitTimeout time.Duration) *Service {

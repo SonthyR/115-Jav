@@ -1,8 +1,18 @@
 import { Link, useRouter } from '@tanstack/react-router'
-import { ArrowLeftIcon, CheckIcon, Ellipsis, PlayIcon, RefreshCwIcon } from 'lucide-react'
+import {
+  ArrowLeftIcon,
+  CheckIcon,
+  Ellipsis,
+  LoaderCircleIcon,
+  PlayIcon,
+  RefreshCwIcon,
+  SparklesIcon
+} from 'lucide-react'
 import type { ReactNode } from 'react'
+import { toast } from 'sonner'
 
 import { useLite } from '@/api/auth'
+import { describeApiError } from '@/api/client'
 import { useDiscoverMagnets } from '@/api/discover'
 import {
   findFacet,
@@ -10,7 +20,8 @@ import {
   type LibraryMovieDetail,
   useLibraryFacets,
   useLibraryMovie,
-  useLibraryMovies
+  useLibraryMovies,
+  useStartMovieUpgrade
 } from '@/api/library'
 import { useMarkPlayed, usePlayInfo } from '@/api/playback'
 import { ErrorState } from '@/components/error-state'
@@ -30,7 +41,7 @@ import { ActorPortrait } from './actor-portrait'
 import { PosterCard } from './poster-card'
 import { Row } from './row'
 
-const contentClass = 'mx-auto w-full max-w-[1200px] px-5 md:px-12'
+const contentClass = 'mx-auto w-full max-w-[1360px] px-5 md:px-10'
 const panelLabel = 'text-sm font-medium tracking-[0.08em]'
 
 export function WatchMoviePage({ id }: { id: number }) {
@@ -58,6 +69,7 @@ function WatchMovieContent({ id, movie }: { id: number; movie: LibraryMovieDetai
   const lite = useLite()
   const play = usePlayInfo(id)
   const mark = useMarkPlayed(id)
+  const upgrade = useStartMovieUpgrade()
   const files = play.data?.files ?? []
   const progress = play.data?.progress
   const resumable = progress && progress.position > 10
@@ -179,6 +191,33 @@ function WatchMovieContent({ id, movie }: { id: number; movie: LibraryMovieDetai
                 </>
               )}
               <CollectionButton movieId={id} look="icon" />
+              {!lite && movie.id ? (
+                <Button
+                  type="button"
+                  size="lg"
+                  variant="outline"
+                  className="h-10 border-white/20 bg-black/15 px-3.5 text-sm backdrop-blur-sm hover:border-white/35 hover:bg-white/10"
+                  disabled={upgrade.isPending}
+                  title="自动挑选最佳资源离线洗版，新版整理入库后自动把旧版移入 115 回收站"
+                  onClick={() =>
+                    upgrade.mutate(
+                      { movieID: id, note: '影片详情页一键洗版' },
+                      {
+                        onSuccess: () =>
+                          toast.success(`${movie.code} 已提交自动洗版，新版入库后将自动回收旧版`),
+                        onError: err => toast.error(describeApiError(err))
+                      }
+                    )
+                  }
+                >
+                  {upgrade.isPending ? (
+                    <LoaderCircleIcon className="size-4 animate-spin" />
+                  ) : (
+                    <SparklesIcon className="size-4 text-gold" />
+                  )}
+                  一键洗版
+                </Button>
+              ) : null}
               {lite ? null : <MovieSubscriptionAction movieID={movie.id} look="action" />}
               <LibraryMovieActions
                 movie={{ id, code: movie.code }}
@@ -233,7 +272,7 @@ function WatchMovieContent({ id, movie }: { id: number; movie: LibraryMovieDetai
 
           {lite ? null : (
             <aside className="min-w-0 space-y-9 lg:sticky lg:top-20">
-              <MagnetPanel movieID={movie.id} />
+              <MagnetPanel movieID={movie.id} libraryMovieId={id} />
               {!play.data ? null : (
                 <section className="space-y-3">
                   <div className="flex items-baseline justify-between gap-3">
@@ -295,9 +334,16 @@ function SectionLabel({ children }: { children: ReactNode }) {
   return <h2 className={panelLabel}>{children}</h2>
 }
 
-function MagnetPanel({ movieID }: { movieID: string }) {
+function MagnetPanel({ movieID, libraryMovieId }: { movieID: string; libraryMovieId: number }) {
   const magnets = useDiscoverMagnets(movieID)
-  return <MovieMagnets movieID={movieID} query={magnets} showSubscription={false} />
+  return (
+    <MovieMagnets
+      movieID={movieID}
+      libraryMovieId={libraryMovieId}
+      query={magnets}
+      showSubscription={false}
+    />
+  )
 }
 
 function Cast({ actors }: { actors: LibraryMovieDetail['actors'] }) {

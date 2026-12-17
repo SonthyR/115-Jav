@@ -37,9 +37,13 @@ func TestRetryAfterFormats(t *testing.T) {
 			t.Errorf("Retry-After %q = %v, want %v", test.value, got, test.want)
 		}
 	}
-	tr := &transport{host: "https://fixture.example", client: &responseClient{response: &fhttp.Response{
-		StatusCode: 429, Header: fhttp.Header{"Retry-After": []string{"60"}}, Body: io.NopCloser(strings.NewReader("limited")),
-	}}}
+	tr := &transport{
+		host:    "https://fixture.example",
+		devices: newDeviceStore(DeviceCredentials{DeviceID: "dev-1", DeviceSecret: "sec-1"}),
+		client: &responseClient{response: &fhttp.Response{
+			StatusCode: 429, Header: fhttp.Header{"Retry-After": []string{"60"}}, Body: io.NopCloser(strings.NewReader("limited")),
+		}},
+	}
 	var response *HTTPError
 	if err := tr.getJSON(t.Context(), "/test", nil, nil); !errors.As(err, &response) || response.RetryAfter != time.Minute {
 		t.Fatalf("transport discarded Retry-After: %v", err)

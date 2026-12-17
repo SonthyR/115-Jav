@@ -1,4 +1,10 @@
-import type { LibraryFilter, LibraryProblem, LibrarySort, LibraryWatched } from '@/api/library'
+import type {
+  LibraryFilter,
+  LibraryProblem,
+  LibrarySort,
+  LibrarySubtitle,
+  LibraryWatched
+} from '@/api/library'
 import { parseSearchPage } from '@/lib/search-schema'
 
 export type LibrarySearch = LibraryFilter & { page?: number }
@@ -6,6 +12,7 @@ export type LibrarySearch = LibraryFilter & { page?: number }
 const sorts: LibrarySort[] = ['added', 'release', 'code', 'rating']
 const watched: LibraryWatched[] = ['yes', 'no']
 const problems: LibraryProblem[] = ['failed', 'nocover', 'versions']
+const subtitles: LibrarySubtitle[] = ['has', 'external', 'missing']
 
 function text(value: unknown) {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, 200) : undefined
@@ -31,5 +38,7 @@ export function parseLibrarySearch(search: Record<string, unknown>): LibrarySear
     result.watched = search.watched as LibraryWatched
   if (problems.includes(search.problem as LibraryProblem))
     result.problem = search.problem as LibraryProblem
+  if (subtitles.includes(search.subtitle as LibrarySubtitle))
+    result.subtitle = search.subtitle as LibrarySubtitle
   return result
 }

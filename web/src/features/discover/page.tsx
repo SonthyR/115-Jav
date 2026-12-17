@@ -24,31 +24,67 @@ export function DiscoverPage() {
     void navigate({
       search: previous => ({ ...previous, [`${view}Page`]: page > 1 ? page : undefined })
     })
-  const setView = (view: DiscoverView) =>
-    void navigate({
-      search: previous => ({ ...previous, view: view === 'released' ? undefined : view }),
-      replace: true,
-      resetScroll: false
-    })
 
   return (
     <AppPage
       className="pb-[calc(86px+env(safe-area-inset-bottom))] md:pb-20"
-      contentClassName="gap-7"
+      contentClassName="gap-5"
     >
       <PageHeader
         title="发现"
         description="浏览最新发行、即将发行和分类内容，或搜索 JavDB 的所有影片"
       />
-      <SearchForm
-        key={`form:${search.q ?? ''}`}
-        keyword={search.q ?? ''}
-        onSearch={q =>
-          void navigate({
-            search: previous => ({ ...previous, q: q || undefined, searchPage: undefined })
-          })
-        }
-      />
+      <div className="flex flex-col gap-3 border-b border-border pb-3 sm:flex-row sm:items-center sm:justify-between">
+        <Tabs
+          value={search.q ? '' : view}
+          onValueChange={value => {
+            if (!value) return
+            void navigate({
+              search: previous => ({
+                ...previous,
+                q: undefined,
+                searchPage: undefined,
+                view: value === 'released' ? undefined : (value as DiscoverView)
+              }),
+              replace: true,
+              resetScroll: false
+            })
+          }}
+        >
+          <TabsList
+            variant="line"
+            className="h-auto w-full [scrollbar-width:none] justify-start gap-6 overflow-x-auto pb-0 sm:w-auto sm:gap-7"
+          >
+            <TabsTrigger
+              value="released"
+              className="h-10 flex-none px-0 text-xs tracking-[0.04em] after:bottom-0"
+            >
+              最新发行
+            </TabsTrigger>
+            <TabsTrigger
+              value="upcoming"
+              className="h-10 flex-none px-0 text-xs tracking-[0.04em] after:bottom-0"
+            >
+              即将发行
+            </TabsTrigger>
+            <TabsTrigger
+              value="category"
+              className="h-10 flex-none px-0 text-xs tracking-[0.04em] after:bottom-0"
+            >
+              分类浏览
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <SearchForm
+          key={`form:${search.q ?? ''}`}
+          keyword={search.q ?? ''}
+          onSearch={q =>
+            void navigate({
+              search: previous => ({ ...previous, q: q || undefined, searchPage: undefined })
+            })
+          }
+        />
+      </div>
       {search.q ? (
         <SearchResults
           key={`results:${search.q}`}
@@ -63,32 +99,6 @@ export function DiscoverPage() {
         />
       ) : (
         <div className="min-w-0 space-y-6">
-          <Tabs value={view} onValueChange={value => setView(value as DiscoverView)}>
-            <TabsList
-              variant="line"
-              className="h-auto w-full [scrollbar-width:none] justify-start gap-6 overflow-x-auto border-b border-border pb-0 sm:gap-8"
-            >
-              <TabsTrigger
-                value="released"
-                className="h-11 flex-none px-0 text-[12px] tracking-[0.04em] after:bottom-0"
-              >
-                最新发行
-              </TabsTrigger>
-              <TabsTrigger
-                value="upcoming"
-                className="h-11 flex-none px-0 text-[12px] tracking-[0.04em] after:bottom-0"
-              >
-                即将发行
-              </TabsTrigger>
-              <TabsTrigger
-                value="category"
-                className="h-11 flex-none px-0 text-[12px] tracking-[0.04em] after:bottom-0"
-              >
-                分类浏览
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-
           {view === 'category' ? (
             <CategoryContent
               category={categoryFromSearch(search)}

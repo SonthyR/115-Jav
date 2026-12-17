@@ -4,12 +4,16 @@ import {
   CloudDownloadIcon,
   CopyIcon,
   LoaderCircleIcon,
-  SkipForwardIcon
+  SkipForwardIcon,
+  SparklesIcon
 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
+import { toast } from 'sonner'
 
+import { type MagnetPrefer, useBridgeSettings } from '@/api/bridge'
 import type { DiscoverMagnet, useDiscoverMagnets } from '@/api/discover'
 import { describeApiError, isPanUnauthorized } from '@/api/client'
+import { useStartMovieUpgrade } from '@/api/library'
 import {
   isOfflineTaskActive,
   useAddOffline,
@@ -19,9 +23,11 @@ import {
 } from '@/api/offline'
 import { usePanAccount } from '@/api/pan'
 import { InlineError } from '@/components/error-state'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatSize } from '@/lib/format'
 import { notifyOfflineTask, notifyTaskError } from '@/features/tasks/task-toast'
+import { cn } from 'cn'
 import { MovieSubscriptionAction } from './subscription-action'
 import { MovieMagnetsSkeleton } from './skeleton'
 
@@ -39,12 +45,16 @@ const phaseLabels: Record<OfflineSubmission['phase'], string> = {
 export function MovieMagnets({
   movieID,
   query,
-  showSubscription = true
+  showSubscription = true,
+  libraryMovieId
 }: {
   movieID: string
   query: ReturnType<typeof useDiscoverMagnets>
   showSubscription?: boolean
+  libraryMovieId?: number
 }) {
+  const bridge = useBridgeSettings()
+  const magnetPrefer: MagnetPrefer = bridge.data?.magnet_prefer ?? 'hd_sub'
   const account = usePanAccount(Boolean(query.data?.length))
   const unauthorized = isPanUnauthorized(account.error)
   const connected = account.data?.connected === true && !unauthorized
@@ -56,8 +66,15 @@ export function MovieMagnets({
   const [copiedHash, setCopiedHash] = useState('')
   const [copyError, setCopyError] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const magnets = query.data ?? []
-  const visibleMagnets = expanded ? magnets : magnets.slice(0, collapsedMagnetCount)
+  const rankedMagnets = useMemo(() => {
+    const list = query.data ?? []
+    if (list.length <= 1) return list
+    return [...list].toSorted(
+      (a, b) => scoreMagnet(b, magnetPrefer) - scoreMagnet(a, magnetPrefer) || b.size - a.size
+    )
+  }, [query.data, magnetPrefer])
+  const bestHash = rankedMagnets.length > 0 ? rankedMagnets[0]!.hash : ''
+  const visibleMagnets = expanded ? rankedMagnets : rankedMagnets.slice(0, collapsedMagnetCount)
 
   async function copy(magnet: DiscoverMagnet) {
     setCopyError(false)
@@ -112,6 +129,8 @@ export function MovieMagnets({
               <MagnetRow
                 key={`${movieID}:${magnet.hash}`}
                 movieID={movieID}
+                libraryMovieId={libraryMovieId}
+                recommended={magnet.hash === bestHash && rankedMagnets.length > 1}
                 magnet={magnet}
                 task={tasks.get(magnet.hash)}
                 checkingStatus={checkingStatus}
@@ -144,6 +163,8 @@ export function MovieMagnets({
 
 function MagnetRow({
   movieID,
+  libraryMovieId,
+  recommended,
   magnet,
   task,
   checkingStatus,
@@ -154,6 +175,8 @@ function MagnetRow({
   onCopy
 }: {
   movieID: string
+  libraryMovieId?: number
+  recommended: boolean
   magnet: DiscoverMagnet
   task?: OfflineSubmission
   checkingStatus: boolean
@@ -164,11 +187,12 @@ function MagnetRow({
   onCopy: () => void
 }) {
   const add = useAddOffline(movieID)
+  const upgrade = useStartMovieUpgrade()
   const next = useOfflineControl('next')
   const submitted = task !== undefined && task.phase !== 'available'
-  const busy = add.isPending || (checkingStatus && !submitted)
-  let label = '加入 115'
-  if (add.isPending) {
+  const busy = add.isPending || upgrade.isPending || (checkingStatus && !submitted)
+  let label = libraryMovieId ? '用此洗版' : '加入 115'
+  if (add.isPending || upgrade.isPending) {
     label = '提交中'
   } else if (submitted) {
     label = phaseLabels[task.phase]
@@ -178,16 +202,28 @@ function MagnetRow({
     label = '状态暂不可用'
   }
 
-  const error = !add.isPending ? task?.error : undefined
+  const error = !add.isPending && !upgrade.isPending ? task?.error : undefined
   const quality = magnetQuality(magnet)
   const source = magnet.sources?.map(item => sourceLabels[item] ?? item).join(' / ')
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 py-3.5 [&:not(:last-child)]:border-b [&:not(:last-child)]:border-border/60">
+    <div
+      className={cn(
+        'grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 py-3.5 [&:not(:last-child)]:border-b [&:not(:last-child)]:border-border/60',
+        recommended && '-mx-2 rounded-lg border-l-2 border-l-gold bg-gold/[0.06] px-2.5'
+      )}
+    >
       <div className="min-w-0">
-        <p className="truncate text-sm leading-5 font-medium" title={magnet.name}>
-          {magnet.name}
-        </p>
+        <div className="flex items-center gap-1.5">
+          {recommended ? (
+            <Badge variant="outline" className="shrink-0 border-gold/50 text-[10px] text-gold">
+              推荐
+            </Badge>
+          ) : null}
+          <p className="truncate text-sm leading-5 font-medium" title={magnet.name}>
+            {magnet.name}
+          </p>
+        </div>
         <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
           <span className="text-foreground/75">{quality}</span>
           <span>{formatSize(magnet.size)}</span>
@@ -241,7 +277,29 @@ function MagnetRow({
             size="sm"
             className="h-8 px-3 text-xs"
             disabled={!hasDirectory || busy || statusError || submitted}
-            onClick={() =>
+            onClick={() => {
+              if (libraryMovieId) {
+                upgrade.mutate(
+                  {
+                    movieID: libraryMovieId,
+                    hash: magnet.hash,
+                    note: `详情页指定洗版 (${formatSize(magnet.size)})`
+                  },
+                  {
+                    onSuccess: () => {
+                      toast.success('已提交指定磁力洗版，新版整理入库后将自动回收旧版')
+                    },
+                    onError: err => {
+                      notifyTaskError(
+                        `offline:upgrade-error:${movieID}`,
+                        '洗版提交失败',
+                        describeApiError(err)
+                      )
+                    }
+                  }
+                )
+                return
+              }
               add.mutate(magnet.hash, {
                 onSuccess: submission => {
                   notifyOfflineTask(submission)
@@ -254,12 +312,14 @@ function MagnetRow({
                   )
                 }
               })
-            }
+            }}
           >
             {busy || (task && isOfflineTaskActive(task)) ? (
               <LoaderCircleIcon className="animate-spin" />
             ) : submitted ? (
               <CheckIcon />
+            ) : libraryMovieId ? (
+              <SparklesIcon />
             ) : (
               <CloudDownloadIcon />
             )}
@@ -286,4 +346,53 @@ function magnetQuality(magnet: DiscoverMagnet) {
   if (/(^|\W)1080p(\W|$)/.test(text)) return '1080P'
   if (/(^|\W)720p(\W|$)/.test(text)) return '720P'
   return magnet.hd ? 'HD' : 'SD'
+}
+
+// Mirrors the userscript synced preference scoring (hd_sub / uncensored / restored).
+function scoreMagnet(magnet: DiscoverMagnet, prefer: MagnetPrefer) {
+  const text = `${magnet.name} ${magnet.tags?.join(' ') ?? ''}`.toLowerCase()
+  const hasSub = magnet.has_subtitle || /中字|字幕|-c\b|-ch\b|-uc\b/.test(text)
+  const is4K = /(^|\W)(4k|2160p|uhd)(\W|$)/.test(text)
+  const isHD = is4K || magnet.hd || /1080p|fhd|高清/.test(text)
+  const isUncensored = /无码|無碼|破解|-u\b|-uc\b|uncensored|leaked/.test(text)
+  const isRestored = /restored|prob4|ai修复|ai修復/.test(text)
+
+  let score = 0
+  if (prefer === 'uncensored') {
+    if (isUncensored) score += 75
+    if (hasSub) score += 55
+    if (is4K) score += 35
+    else if (isHD) score += 25
+    if (isRestored) score += 20
+  } else if (prefer === 'restored') {
+    if (isRestored) score += 85
+    if (isUncensored) score += 30
+    if (hasSub) score += 45
+    if (is4K) score += 35
+    else if (isHD) score += 25
+  } else {
+    if (hasSub) score += 65
+    if (is4K) score += 45
+    else if (isHD) score += 35
+    if (isUncensored) score += 12
+    if (isRestored) score += 10
+  }
+
+  const gb = magnet.size / (1024 * 1024 * 1024)
+  if (gb >= 3 && gb <= 12) score += 30
+  else if (gb > 12 && gb <= 25) score += 20
+  else if (gb >= 2 && gb < 3) score += 10
+  else if (gb >= 1 && gb < 2) score -= 15
+  else if (gb > 0 && gb < 1) score -= 65
+  else if (gb > 30) score -= 35
+
+  const n = magnet.files_count || 1
+  if (n >= 1 && n <= 3) score += 15
+  else if (n >= 4 && n <= 6) score += 5
+  else if (n >= 7 && n <= 10) score -= 15
+  else if (n >= 11 && n <= 20) score -= 40
+  else if (n > 20) score -= 75
+
+  if (/合集|打包|預告|预告|sample|promo/.test(text)) score -= 50
+  return score
 }

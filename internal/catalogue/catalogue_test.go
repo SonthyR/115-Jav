@@ -266,10 +266,10 @@ func (s *stubProviderWithMagnets) FetchCaptcha(context.Context) (javdb.Captcha, 
 func (s *stubProviderWithMagnets) LoginWithCaptcha(context.Context, string, string, string, string) error {
 	return nil
 }
-func (s *stubProviderWithMagnets) LoggedIn() bool { return false }
-func (s *stubProviderWithMagnets) Token() string  { return "" }
-func (s *stubProviderWithMagnets) Username() string                            { return "" }
-func (s *stubProviderWithMagnets) Name() string                                { return "javdb" }
+func (s *stubProviderWithMagnets) LoggedIn() bool   { return false }
+func (s *stubProviderWithMagnets) Token() string    { return "" }
+func (s *stubProviderWithMagnets) Username() string { return "" }
+func (s *stubProviderWithMagnets) Name() string     { return "javdb" }
 func (s *stubProviderWithMagnets) Find(ctx context.Context, ref domain.MovieRef) ([]domain.Magnet, error) {
 	return s.magnets, nil
 }

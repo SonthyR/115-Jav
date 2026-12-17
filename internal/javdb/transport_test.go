@@ -53,7 +53,8 @@ func (failingBody) Close() error {
 }
 
 func TestTransportBuildsSignedAppRequest(t *testing.T) {
-	transport := &transport{host: "https://api.example", deviceUUID: "device-1"}
+	device := DeviceCredentials{DeviceID: "dev-1", DeviceSecret: "sec-1"}
+	transport := &transport{host: "https://api.example", deviceUUID: "device-1", devices: newDeviceStore(device)}
 	request, err := transport.newRequest(
 		context.Background(),
 		http.MethodGet,
@@ -61,6 +62,7 @@ func TestTransportBuildsSignedAppRequest(t *testing.T) {
 		url.Values{"q": {"SSIS-589"}},
 		1784134914,
 		"",
+		device,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -76,8 +78,16 @@ func TestTransportBuildsSignedAppRequest(t *testing.T) {
 	if got := request.Header.Get("accept-language"); got != "zh-TW" {
 		t.Fatalf("accept-language = %q, want zh-TW", got)
 	}
-	if got := request.Header.Get("jdsignature"); got != signature(1784134914) {
-		t.Fatalf("jdsignature = %q", got)
+	if got := request.Header.Get("X-JD-Device"); got != "dev-1" {
+		t.Fatalf("X-JD-Device = %q, want dev-1", got)
+	}
+	if got := request.Header.Get("X-JD-Ts"); got != "1784134914" {
+		t.Fatalf("X-JD-Ts = %q", got)
+	}
+	nonce := request.Header.Get("X-JD-Nonce")
+	wantSign := jd2Sign([]byte("sec-1"), jd2Canonical("GET", "/api/v2/search", request.URL.RawQuery, nil, 1784134914, nonce, "dev-1"))
+	if got := request.Header.Get("X-JD-Sign"); got != wantSign {
+		t.Fatalf("X-JD-Sign = %q, want %q", got, wantSign)
 	}
 	if got := request.Header.Get("user-agent"); got != userAgent {
 		t.Fatalf("user-agent = %q", got)
@@ -88,7 +98,8 @@ func TestTransportBuildsSignedAppRequest(t *testing.T) {
 }
 
 func TestTransportAttachesBearerToken(t *testing.T) {
-	transport := &transport{host: "https://api.example", deviceUUID: "device-1"}
+	device := DeviceCredentials{DeviceID: "dev-1", DeviceSecret: "sec-1"}
+	transport := &transport{host: "https://api.example", deviceUUID: "device-1", devices: newDeviceStore(device)}
 	request, err := transport.newRequest(
 		context.Background(),
 		http.MethodGet,
@@ -96,6 +107,7 @@ func TestTransportAttachesBearerToken(t *testing.T) {
 		nil,
 		1784134914,
 		"token-1",
+		device,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +119,8 @@ func TestTransportAttachesBearerToken(t *testing.T) {
 
 func TestTransportPostsSignedLoginForm(t *testing.T) {
 	client := &recordingClient{}
-	transport := &transport{host: "https://api.example", deviceUUID: "device-1", client: client}
+	device := DeviceCredentials{DeviceID: "dev-1", DeviceSecret: "sec-1"}
+	transport := &transport{host: "https://api.example", deviceUUID: "device-1", client: client, devices: newDeviceStore(device)}
 	err := transport.request(context.Background(), http.MethodPost, "/api/v1/sessions", url.Values{
 		"username": {"alice"},
 		"password": {"secret"},
@@ -126,25 +139,27 @@ func TestTransportPostsSignedLoginForm(t *testing.T) {
 	if got := request.Header.Get("authorization"); got != "" {
 		t.Fatalf("login request carried authorization %q", got)
 	}
-	if got := request.Header.Get("jdsignature"); got == "" {
+	if got := request.Header.Get("X-JD-Sign"); got == "" {
 		t.Fatal("login request is not signed")
 	}
 	form, err := url.ParseQuery(client.body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if form.Get("username") != "alice" || form.Get("password") != "secret" || form.Get("device_uuid") != "device-1" {
+	if form.Get("username") != "alice" || form.Get("password") != "secret" {
 		t.Fatalf("login form = %v", form)
 	}
-	if request.URL.RawQuery != "" {
-		t.Fatalf("POST parameters leaked into the query: %q", request.URL.RawQuery)
+	if request.URL.Query().Get("device_uuid") != "device-1" {
+		t.Fatalf("public params missing from POST query: %q", request.URL.RawQuery)
 	}
 }
 
 func TestTransportClassifiesResponseReadFailureAsNetworkError(t *testing.T) {
+	device := DeviceCredentials{DeviceID: "dev-1", DeviceSecret: "sec-1"}
 	transport := &transport{
 		host:       "https://api.example",
 		deviceUUID: "device-1",
+		devices:    newDeviceStore(device),
 		client: &responseClient{response: &http.Response{
 			StatusCode: 200,
 			Body:       failingBody{},

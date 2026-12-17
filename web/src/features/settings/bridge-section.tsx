@@ -12,6 +12,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 
 import {
+  type MagnetPrefer,
   useBridgeSettings,
   useClearBridgeIgnored,
   useRotateBridgeToken,
@@ -22,8 +23,21 @@ import { InlineError } from '@/components/error-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { SettingRow, SettingsSection } from './shared'
+
+const MAGNET_PREFER_OPTIONS: Array<{ value: MagnetPrefer; label: string }> = [
+  { value: 'hd_sub', label: '高清中字正片优先' },
+  { value: 'uncensored', label: '无码 / 破解优先' },
+  { value: 'restored', label: 'AI 修复 (restored) 优先' }
+]
 
 export function BridgeSection() {
   const settings = useBridgeSettings()
@@ -93,19 +107,50 @@ export function BridgeSection() {
     <SettingsSection icon={<PuzzleIcon className="size-4" />} title="JavDB 油猴插件">
       <p className="text-xs leading-5 text-muted-foreground">
         在浏览器安装 Tampermonkey / Violentmonkey 后，点击下方按钮一键安装脚本。逛 JavDB
-        时可直接透视片库、悬停预览高清剧照、多维筛选与自动翻页、原地收藏夹/已看同步、唤起本机播放器、外挂字幕下载与一键挂载、Alt+K
+        时可直接透视片库、按评论数/评分/日期排序、多维筛选与多页连载翻页、磁力自动评分推荐与置顶、原地收藏夹/已看同步、唤起本机播放器、外挂字幕下载与一键挂载、Alt+K
         片库速查及磁力/ED2K 精准离线。
       </p>
 
       <SettingRow
         title="启用油猴桥接"
-        description={enabled ? `桥接已开启 · 脚本版本 v${data?.version ?? '1.6.0'}` : '桥接已关闭'}
+        description={enabled ? `桥接已开启 · 脚本版本 v${data?.version ?? '1.11.5'}` : '桥接已关闭'}
         inline
       >
         <div className="flex items-center gap-3">
           <Badge variant={enabled ? 'success' : 'outline'}>{enabled ? '已开启' : '已关闭'}</Badge>
           <Switch checked={enabled} disabled={busy} onCheckedChange={handleToggle} />
         </div>
+      </SettingRow>
+
+      <SettingRow
+        title="最佳磁力推荐偏好"
+        description="Web 详情页与油猴脚本全局同步，自动置顶并高亮最符合偏好的资源"
+        inline
+      >
+        <Select
+          value={data?.magnet_prefer ?? 'hd_sub'}
+          disabled={busy}
+          onValueChange={value =>
+            update.mutate(
+              { magnet_prefer: value as MagnetPrefer },
+              {
+                onSuccess: () => toast.success('已同步最佳磁力偏好（Web 与油猴脚本立即生效）'),
+                onError: error => toast.error(describeApiError(error))
+              }
+            )
+          }
+        >
+          <SelectTrigger className="w-52">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {MAGNET_PREFER_OPTIONS.map(option => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </SettingRow>
 
       <SettingRow

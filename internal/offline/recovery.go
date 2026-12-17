@@ -110,7 +110,7 @@ func (s *Service) Recover(ctx context.Context) error {
 			_, err := s.advance(ctx, record.ID, "")
 			return err
 		}
-		failed := record.Status == offlinedownload.StatusFailed && state.RemoteStatus == -1
+		failed := record.Status == offlinedownload.StatusFailed && (state.RemoteStatus == -1 || record.JavdbID != "")
 		stalled := record.Status == offlinedownload.StatusRunning && state.RemoteStatus == 1 &&
 			!state.ProgressAt.IsZero() && s.now().Sub(state.ObservedAt) <= observationGap &&
 			s.now().Sub(state.ProgressAt) >= s.policy.timeout(state.Progress)
@@ -182,6 +182,9 @@ func (s *Service) nextCandidate(ctx context.Context, record *ent.OfflineDownload
 	for _, attempt := range state.Attempts {
 		tried[strings.ToLower(attempt.Hash)] = true
 		tried[strings.ToLower(attempt.InfoHash)] = true
+	}
+	for blocked := range s.blacklistSet(ctx) {
+		tried[blocked] = true
 	}
 	// Do not attach a replacement to another user-initiated download.
 	active, err := s.database.OfflineDownload.Query().Where(offlinedownload.AccountIDEQ(record.AccountID),

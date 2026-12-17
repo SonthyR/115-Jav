@@ -42,10 +42,11 @@
     onlyLibrary: false,
     hidePlayed: false,
     hideIgnored: true,
-    hoverPreview: true,
     autoSubCheck: true,
     autoPager: false,
     syncWant: true,
+    sortBy: 'default', // default | reviews | rating | date
+    magnetPref: 'hd_sub', // hd_sub | uncensored | restored
     externalPlayer: 'potplayer' // potplayer | iina | infuse | nplayer | copy
   }
   let prefs = { ...defaultPrefs, ...(GM_getValue(KEY_PREFS, {}) || {}) }
@@ -109,6 +110,13 @@
     .j115-btn.danger { background: rgba(239,68,68,0.18); border-color: rgba(239,68,68,0.45); color: #fca5a5; }
     .j115-btn.danger:hover { background: rgba(239,68,68,0.32); color: #fff; }
     .j115-btn.xs { height: 24px; padding: 0 7px; font-size: 11px; border-radius: 5px; }
+    .j115-select {
+      height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.16);
+      background: #27272a; color: #f4f4f5; font-size: 12px; font-weight: 500;
+      cursor: pointer; outline: none; transition: all 0.15s ease;
+    }
+    .j115-select:hover { border-color: rgba(255,255,255,0.32); }
+    .j115-select.active { border-color: #fbbf24; color: #fbbf24; }
 
     .j115-item-wrap { position: relative !important; }
     .j115-item-hidden { display: none !important; }
@@ -124,6 +132,12 @@
       color: #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.35); backdrop-filter: blur(4px);
     }
     .j115-badge.lib { background: rgba(16,185,129,0.92); }
+    .j115-badge.size { background: rgba(24,24,27,0.86); color: #f4f4f5; }
+    .j115-badge.size.low { background: rgba(217,119,6,0.92); color: #fff; }
+    .j115-badge.uc { background: rgba(245,158,11,0.94); color: #18181b; }
+    .j115-badge.hd { background: rgba(37,99,235,0.92); color: #fff; }
+    .j115-badge.nosub { background: rgba(113,113,122,0.88); color: #e4e4e7; }
+    .j115-badge.upgrading { background: rgba(245,158,11,0.95); color: #18181b; }
     .j115-badge.played { background: rgba(107,114,128,0.92); }
     .j115-badge.zh { background: rgba(239,68,68,0.92); }
     .j115-badge.saving { background: rgba(37,99,235,0.92); }
@@ -137,6 +151,7 @@
     .j115-card-actions .j115-btn { background: #27272a; color: #f4f4f5; border-color: rgba(255,255,255,0.12); }
     .j115-card-actions .j115-btn.primary { background: #10b981; color: #052e16; border-color: #10b981; }
     .j115-card-actions .j115-btn.blue { background: #2563eb; color: #fff; border-color: #2563eb; }
+    .j115-card-actions .j115-btn.gold { background: #f59e0b; color: #18181b; border-color: #f59e0b; font-weight: 600; }
     .j115-card-actions .j115-btn.active { background: #fbbf24; color: #18181b; border-color: #fbbf24; }
 
     .j115-detail-panel {
@@ -168,28 +183,22 @@
     .j115-magnet-tag.zh { background: #ef4444; color: #fff; }
     .j115-magnet-tag.hd { background: #3b82f6; color: #fff; }
     .j115-magnet-tag.bus { background: #8b5cf6; color: #fff; }
+    .j115-magnet-tag.best {
+      background: linear-gradient(135deg, #f59e0b, #fbbf24);
+      color: #18181b; font-weight: 700; margin-left: 0; margin-right: 6px;
+    }
+    .j115-magnet-best {
+      border: 1px solid rgba(245,158,11,0.75) !important;
+      border-left: 4px solid #f59e0b !important;
+      background: rgba(245,158,11,0.09) !important;
+      border-radius: 6px;
+    }
 
     .j115-actor-bar {
       display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;
       margin: 8px 0 4px; padding: 6px 12px; border-radius: 8px;
       background: #18181b; color: #f4f4f5; font-size: 12px; border: 1px solid rgba(255,255,255,0.12);
     }
-
-    .j115-hover-card {
-      position: fixed; z-index: 999992; width: 380px; border-radius: 12px; overflow: hidden;
-      background: #18181b; color: #f4f4f5; border: 1px solid rgba(255,255,255,0.16);
-      box-shadow: 0 20px 50px rgba(0,0,0,0.55); font-size: 12px; pointer-events: auto;
-    }
-    .j115-hover-hero { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; display: block; background: #09090b; }
-    .j115-hover-thumbs {
-      display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; padding: 5px 8px; background: #09090b;
-    }
-    .j115-hover-thumbs img {
-      width: 100%; aspect-ratio: 16/10; object-fit: cover; border-radius: 3px; cursor: pointer;
-      opacity: 0.72; border: 1px solid transparent; transition: all 0.12s;
-    }
-    .j115-hover-thumbs img:hover, .j115-hover-thumbs img.active { opacity: 1; border-color: #fbbf24; }
-    .j115-hover-body { padding: 10px 12px; }
 
     .j115-hud {
       position: fixed; right: 18px; bottom: 18px; z-index: 999990;
@@ -586,107 +595,72 @@
     }
   })
 
-  // ---------- Hover High-Res Preview Popover ----------
-  const previewCache = new Map()
-  let hoverCardEl = null
-  let hoverTimer = 0
-  let hideTimer = 0
-
-  function closeHoverCard() {
-    clearTimeout(hoverTimer)
-    clearTimeout(hideTimer)
-    if (hoverCardEl) {
-      hoverCardEl.remove()
-      hoverCardEl = null
-    }
-  }
-
-  function scheduleHideHover() {
-    clearTimeout(hideTimer)
-    hideTimer = setTimeout(closeHoverCard, 220)
-  }
-
-  function showHoverPreview(entry, rect) {
-    closeHoverCard()
-    const el = document.createElement('div')
-    el.className = 'j115-hover-card'
-    const spaceRight = window.innerWidth - rect.right
-    const left = spaceRight > 400 ? rect.right + 10 : Math.max(12, rect.left - 390)
-    const top = Math.min(Math.max(12, rect.top), window.innerHeight - 360)
-    el.style.left = `${left}px`
-    el.style.top = `${top}px`
-    el.innerHTML = `<div style="padding:20px;text-align:center;color:#a1a1aa;">正在加载 ${escapeHtml(entry.code || entry.id)} 预览剧照…</div>`
-    el.addEventListener('mouseenter', () => clearTimeout(hideTimer))
-    el.addEventListener('mouseleave', scheduleHideHover)
-    document.body.appendChild(el)
-    hoverCardEl = el
-
-    const renderData = data => {
-      if (hoverCardEl !== el) return
-      const shots = [data.cover, ...(data.previews || [])].filter(Boolean)
-      const hero = shots[0] || ''
-      el.innerHTML = `
-        ${hero ? `<img class="j115-hover-hero" src="${escapeHtml(hero)}" />` : ''}
-        ${
-          shots.length > 1
-            ? `<div class="j115-hover-thumbs">${shots
-                .slice(0, 6)
-                .map((src, i) => `<img src="${escapeHtml(src)}" class="${i === 0 ? 'active' : ''}" />`)
-                .join('')}</div>`
-            : ''
-        }
-        <div class="j115-hover-body">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <strong style="color:#fbbf24;font-size:13px;">${escapeHtml(data.code || entry.code)}</strong>
-            <span style="color:#a1a1aa;">${data.rating ? `★ ${data.rating}` : ''} ${data.duration ? `· ${data.duration} 分钟` : ''} ${data.release_date ? `· ${data.release_date}` : ''}</span>
-          </div>
-          <div style="margin-top:4px;color:#e4e4e7;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${escapeHtml(data.title || entry.title)}</div>
-          ${data.actors?.length ? `<div style="margin-top:5px;color:#a1a1aa;">演员：${escapeHtml(data.actors.slice(0, 5).join(' / '))}</div>` : ''}
-        </div>
-      `
-      const heroImg = el.querySelector('.j115-hover-hero')
-      const thumbs = el.querySelectorAll('.j115-hover-thumbs img')
-      thumbs.forEach(img => {
-        img.addEventListener('mouseenter', () => {
-          if (heroImg) heroImg.src = img.src
-          thumbs.forEach(t => t.classList.remove('active'))
-          img.classList.add('active')
-        })
-      })
-    }
-
-    if (previewCache.has(entry.id)) {
-      renderData(previewCache.get(entry.id))
-      return
-    }
-    api('GET', `/api/bridge/preview/${encodeURIComponent(entry.id)}`)
-      .then(data => {
-        previewCache.set(entry.id, data)
-        renderData(data)
-      })
-      .catch(err => {
-        if (hoverCardEl === el) {
-          el.innerHTML = `<div style="padding:14px;color:#fca5a5;">预览加载失败：${escapeHtml(err.message)}</div>`
-        }
-      })
-  }
-
   // ---------- Movie List Enhancement ----------
+  let nextCardOrder = 0
+
   function extractMovieFromCard(card) {
     const link = card.querySelector('a[href*="/v/"]')
     if (!link) return null
     const m = link.getAttribute('href').match(/\/v\/([A-Za-z0-9_-]+)/)
     if (!m) return null
     const id = m[1]
+    const href = new URL(link.getAttribute('href'), location.href).href
     const codeEl = card.querySelector('.video-title strong, strong')
     const code = (codeEl ? codeEl.textContent : '').trim()
     const titleEl = card.querySelector('.video-title')
     const title = (titleEl ? titleEl.textContent : '').trim()
-    return { id, code, title, card }
+    const scoreText = (card.querySelector('.score')?.textContent || '').trim()
+    const reviewMatch = scoreText.match(/(?:由|by)\s*([\d,]+)\s*(?:人|users?|reviews?)/i)
+    const reviewCount = reviewMatch ? Number(reviewMatch[1].replace(/,/g, '')) || 0 : 0
+    const ratingMatch = scoreText.match(/([\d.]+)\s*(?:分|,)/)
+    const rating = ratingMatch ? Number(ratingMatch[1]) || 0 : 0
+    const metaText = (card.querySelector('.meta')?.textContent || '').trim()
+    const dateMatch = metaText.match(/(\d{4}-\d{2}-\d{2})/)
+    const releaseDate = dateMatch ? dateMatch[1] : ''
+    return { id, href, code, title, reviewCount, rating, releaseDate, card }
   }
 
   const cardRegistry = new Map()
   let toolbarEl = null
+
+  function applyCardSort() {
+    const listEl = document.querySelector('.movie-list')
+    if (!listEl) return
+    const sortBy = prefs.sortBy || 'default'
+    const sortSel = toolbarEl?.querySelector('[data-act="sort"]')
+    if (sortSel) {
+      sortSel.value = sortBy
+      sortSel.classList.toggle('active', sortBy !== 'default')
+    }
+    const entries = Array.from(cardRegistry.values()).filter(e => e.card.parentNode === listEl)
+    if (entries.length < 2) return
+    const sorted = entries.slice().sort((a, b) => {
+      if (sortBy === 'reviews') {
+        return b.reviewCount - a.reviewCount || b.rating - a.rating || a.order - b.order
+      }
+      if (sortBy === 'rating') {
+        return b.rating - a.rating || b.reviewCount - a.reviewCount || a.order - b.order
+      }
+      if (sortBy === 'date') {
+        return b.releaseDate.localeCompare(a.releaseDate) || b.reviewCount - a.reviewCount || a.order - b.order
+      }
+      return a.order - b.order
+    })
+    const currentItems = Array.from(listEl.children).filter(el => el.classList.contains('item'))
+    let changed = currentItems.length !== sorted.length
+    if (!changed) {
+      for (let i = 0; i < sorted.length; i++) {
+        if (currentItems[i] !== sorted[i].card) {
+          changed = true
+          break
+        }
+      }
+    }
+    if (!changed) return
+    const frag = document.createDocumentFragment()
+    for (const entry of sorted) frag.appendChild(entry.card)
+    listEl.appendChild(frag)
+  }
 
   function applyVisibilityFilter() {
     let total = 0, inLib = 0, active = 0, ignoredCount = 0, missing = 0
@@ -726,27 +700,32 @@
     }
   }
 
+  function formatBytesShort(bytes) {
+    if (!bytes || bytes <= 0) return ''
+    const gb = 1024 * 1024 * 1024
+    const mb = 1024 * 1024
+    if (bytes >= gb) return `${(bytes / gb).toFixed(1)}G`
+    return `${Math.round(bytes / mb)}M`
+  }
+
+  function formatLibraryVersionSummary(st) {
+    const parts = []
+    if (st.size_bytes > 0) parts.push(formatBytesShort(st.size_bytes))
+    if (st.is_4k) parts.push('4K')
+    if (st.uncensored) parts.push('无码')
+    parts.push(st.chinese ? '中字' : '无字')
+    return parts.join(' · ')
+  }
+
+  function isUpgradeWorthy(st) {
+    const twoGB = 2 * 1024 * 1024 * 1024
+    return !st.chinese || (st.size_bytes > 0 && st.size_bytes < twoGB)
+  }
+
   function renderCardState(entry) {
     const { card, id, code } = entry
     const st = entry.state || { state: 'none' }
     card.classList.add('j115-item-wrap')
-
-    if (!card.dataset.j115HoverBound) {
-      card.dataset.j115HoverBound = '1'
-      const coverArea = card.querySelector('.cover, .item-image, a.box') || card
-      coverArea.addEventListener('mouseenter', () => {
-        if (!prefs.hoverPreview) return
-        clearTimeout(hoverTimer)
-        clearTimeout(hideTimer)
-        hoverTimer = setTimeout(() => {
-          showHoverPreview(entry, card.getBoundingClientRect())
-        }, 460)
-      })
-      coverArea.addEventListener('mouseleave', () => {
-        clearTimeout(hoverTimer)
-        scheduleHideHover()
-      })
-    }
 
     let badges = card.querySelector('.j115-badges')
     if (!badges) {
@@ -759,7 +738,15 @@
     const parts = []
     if (st.state === 'library') {
       parts.push('<span class="j115-badge lib">已入库</span>')
+      if (st.size_bytes > 0) {
+        const low = st.size_bytes < 2 * 1024 * 1024 * 1024
+        parts.push(`<span class="j115-badge size${low ? ' low' : ''}">${formatBytesShort(st.size_bytes)}</span>`)
+      }
+      if (st.is_4k) parts.push('<span class="j115-badge hd">4K</span>')
+      if (st.uncensored) parts.push('<span class="j115-badge uc">无码</span>')
       if (st.chinese) parts.push('<span class="j115-badge zh">中字</span>')
+      else parts.push('<span class="j115-badge nosub">无字</span>')
+      if (st.upgrading) parts.push('<span class="j115-badge upgrading">🔄 洗版中</span>')
       if (st.played) parts.push('<span class="j115-badge played">已看</span>')
       else if (st.progress > 0.02) parts.push(`<span class="j115-badge played">看到 ${Math.round(st.progress * 100)}%</span>`)
     } else if (st.state === 'saving') {
@@ -838,26 +825,72 @@
         }
       })
       actions.appendChild(playedBtn)
+
+      const upBtn = document.createElement('button')
+      upBtn.type = 'button'
+      const recommendUpgrade = isUpgradeWorthy(st)
+      upBtn.className = st.upgrading
+        ? 'j115-btn xs'
+        : recommendUpgrade
+          ? 'j115-btn xs gold'
+          : 'j115-btn xs'
+      upBtn.disabled = !!st.upgrading
+      upBtn.title = st.upgrading
+        ? '已提交洗版，新版本整理入库后将自动把旧版移入 115 回收站'
+        : `当前版本：${formatLibraryVersionSummary(st)}。点击自动挑选最佳资源洗版，新版入库后自动清理旧版`
+      upBtn.textContent = st.upgrading ? '🔄 洗版中' : '🔄 洗版'
+      upBtn.addEventListener('click', async e => {
+        stop(e)
+        upBtn.disabled = true
+        upBtn.textContent = '挑选中…'
+        try {
+          const picked = await submitBestUpgrade(entry, stage => {
+            upBtn.textContent = stage
+          })
+          entry.state = { ...st, upgrading: true }
+          renderCardState(entry)
+          toast(
+            picked
+              ? `${code || id} 已推最佳洗版${picked.summary ? `（${picked.summary}）` : ''}，新版入库后将自动回收旧版`
+              : `${code || id} 已提交洗版，新版入库后将自动回收旧版`,
+            'ok'
+          )
+          refreshHud()
+        } catch (err) {
+          toast(`洗版失败：${err.message}`, 'err')
+          upBtn.disabled = false
+          upBtn.textContent = '🔄 洗版'
+        }
+      })
+      actions.appendChild(upBtn)
     } else if (st.state === 'none') {
       const dlBtn = document.createElement('button')
       dlBtn.type = 'button'
-      dlBtn.className = 'j115-btn xs blue'
-      dlBtn.textContent = '⬇ 离线'
+      dlBtn.className = 'j115-btn xs gold'
+      dlBtn.title = '自动抓取详情页全部磁力/ED2K，按评分推送最佳资源到 115'
+      dlBtn.textContent = '⚡ 推最佳'
       dlBtn.addEventListener('click', async e => {
         stop(e)
         dlBtn.disabled = true
-        dlBtn.textContent = '提交中…'
+        dlBtn.textContent = '挑选中…'
         try {
-          await api('POST', '/api/bridge/offline', { javdb_id: id, code })
+          const picked = await submitBestOffline(entry, stage => {
+            dlBtn.textContent = stage
+          })
           entry.state = { ...st, state: 'saving', download_percent: 0 }
           renderCardState(entry)
           applyVisibilityFilter()
-          toast(`${code || id} 已提交 115 智能离线`, 'ok')
+          toast(
+            picked
+              ? `${code || id} 已推最佳资源${picked.summary ? `（${picked.summary}）` : ''}到 115`
+              : `${code || id} 已通过后端智能离线提交到 115`,
+            'ok'
+          )
           refreshHud()
         } catch (err) {
-          toast(`${code || id} 离线失败：${err.message}`, 'err')
+          toast(`${code || id} 推送失败：${err.message}`, 'err')
           dlBtn.disabled = false
-          dlBtn.textContent = '⬇ 离线'
+          dlBtn.textContent = '⚡ 推最佳'
         }
       })
       actions.appendChild(dlBtn)
@@ -915,6 +948,13 @@
         <span class="j115-stat">正在同步本页片库状态…</span>
       </div>
       <div class="j115-toolbar-right">
+        <select class="j115-select" data-act="sort" title="对当前已加载影片排序">
+          <option value="default">默认排序</option>
+          <option value="reviews">💬 评论数 ↓</option>
+          <option value="rating">⭐ 评分 ↓</option>
+          <option value="date">📅 日期 ↓</option>
+        </select>
+        <button type="button" class="j115-btn" data-act="load-more" title="连续加载后续 3 页并合并排序">📑 +3页</button>
         <button type="button" class="j115-btn" data-act="toggle-lib"></button>
         <button type="button" class="j115-btn" data-act="only-lib"></button>
         <button type="button" class="j115-btn" data-act="hide-played"></button>
@@ -925,6 +965,18 @@
       </div>
     `
     listEl.parentNode.insertBefore(toolbarEl, listEl)
+
+    const sortSel = toolbarEl.querySelector('[data-act="sort"]')
+    sortSel.value = prefs.sortBy || 'default'
+    sortSel.classList.toggle('active', sortSel.value !== 'default')
+    sortSel.addEventListener('change', () => {
+      savePrefs({ sortBy: sortSel.value })
+      applyCardSort()
+    })
+    toolbarEl.querySelector('[data-act="load-more"]').addEventListener('click', () => {
+      loadMultiplePages(3)
+    })
+    updateLoadMoreButton()
 
     toolbarEl.querySelector('[data-act="toggle-lib"]').addEventListener('click', () => {
       savePrefs({ hideLibrary: !prefs.hideLibrary, onlyLibrary: false })
@@ -1016,12 +1068,15 @@
         const item = chosen[i]
         submitBtn.textContent = `推送中 ${i + 1}/${chosen.length}…`
         try {
-          await api('POST', '/api/bridge/offline', { javdb_id: item.id, code: item.code })
+          await submitBestOffline(item)
           item.state = { ...(item.state || {}), state: 'saving', download_percent: 0 }
           renderCardState(item)
           ok++
         } catch (_) {
           fail++
+        }
+        if (i + 1 < chosen.length) {
+          await new Promise(r => setTimeout(r, 250))
         }
       }
       applyVisibilityFilter()
@@ -1040,11 +1095,18 @@
     for (const card of cards) {
       const info = extractMovieFromCard(card)
       if (!info) continue
-      if (!force && cardRegistry.has(info.id) && cardRegistry.get(info.id).card === card) continue
-      const entry = { ...info, state: cardRegistry.get(info.id)?.state || null }
+      const existing = cardRegistry.get(info.id)
+      if (!force && existing && existing.card === card) continue
+      const entry = {
+        ...info,
+        order: existing ? existing.order : nextCardOrder++,
+        state: existing?.state || null
+      }
       cardRegistry.set(info.id, entry)
       batch.push(entry)
     }
+    applyCardSort()
+    updateLoadMoreButton()
     const targetEntries = force ? Array.from(cardRegistry.values()) : batch
     if (targetEntries.length === 0) {
       applyVisibilityFilter()
@@ -1062,16 +1124,18 @@
         renderCardState(entry)
       })
       applyVisibilityFilter()
+      applyCardSort()
     } catch (err) {
       const statsEl = toolbarEl?.querySelector('.j115-stat')
       if (statsEl) statsEl.textContent = `连接 115-JAV 失败：${err.message}`
     }
   }
 
-  // ---------- Auto Infinite Pager ----------
+  // ---------- Auto Infinite Pager & Multi-Page Loader ----------
   let pagerInitialized = false
   let pagerLoading = false
-  let nextPageUrl = null
+  let nextPageUrl = undefined
+  let loadedExtraPages = 0
   let pagerBanner = null
 
   function findNextPageHref(doc) {
@@ -1079,12 +1143,99 @@
     return next ? new URL(next.getAttribute('href'), location.href).href : null
   }
 
+  function ensureNextPageUrl() {
+    if (nextPageUrl === undefined) {
+      nextPageUrl = findNextPageHref(document)
+    }
+    return nextPageUrl
+  }
+
+  function updateLoadMoreButton() {
+    const btn = toolbarEl?.querySelector('[data-act="load-more"]')
+    if (!btn) return
+    const next = ensureNextPageUrl()
+    if (pagerLoading) {
+      btn.disabled = true
+      return
+    }
+    if (!next) {
+      btn.disabled = true
+      btn.textContent = loadedExtraPages > 0 ? `📑 已全载(+${loadedExtraPages}页)` : '📑 无更多页'
+      return
+    }
+    btn.disabled = false
+    btn.textContent = loadedExtraPages > 0 ? `📑 +3页 (已+${loadedExtraPages})` : '📑 +3页'
+  }
+
+  async function fetchAndAppendNextPage() {
+    const listEl = document.querySelector('.movie-list')
+    const target = ensureNextPageUrl()
+    if (!listEl || !target) return 0
+    const resp = await fetch(target, { credentials: 'same-origin' })
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+    const html = await resp.text()
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    const newItems = Array.from(doc.querySelectorAll('.movie-list .item'))
+    let added = 0
+    for (const item of newItems) {
+      const link = item.querySelector('a[href*="/v/"]')
+      const match = link && link.getAttribute('href').match(/\/v\/([A-Za-z0-9_-]+)/)
+      if (match && cardRegistry.has(match[1])) continue
+      listEl.appendChild(document.importNode(item, true))
+      added++
+    }
+    nextPageUrl = findNextPageHref(doc)
+    loadedExtraPages++
+    return added
+  }
+
+  async function loadMultiplePages(count = 3) {
+    if (pagerLoading) return
+    if (!ensureNextPageUrl()) {
+      toast('已经是最后一页了', 'info')
+      updateLoadMoreButton()
+      return
+    }
+    pagerLoading = true
+    const btn = toolbarEl?.querySelector('[data-act="load-more"]')
+    let totalAdded = 0
+    let pagesDone = 0
+    try {
+      for (let i = 0; i < count; i++) {
+        if (!ensureNextPageUrl()) break
+        if (btn) {
+          btn.disabled = true
+          btn.textContent = `📑 加载中 ${i + 1}/${count}…`
+        }
+        if (pagerBanner) pagerBanner.textContent = `正在批量加载第 ${i + 1}/${count} 页…`
+        totalAdded += await fetchAndAppendNextPage()
+        pagesDone++
+        if (i + 1 < count && ensureNextPageUrl()) {
+          await new Promise(r => setTimeout(r, 320))
+        }
+      }
+      await scanListCards(false)
+      if (pagerBanner) {
+        pagerBanner.textContent = nextPageUrl ? `已累计额外加载 ${loadedExtraPages} 页` : '已到达最后一页'
+      }
+      toast(
+        `已额外加载 ${pagesDone} 页（+${totalAdded} 部）${prefs.sortBy !== 'default' ? '并已重排' : ''}`,
+        'ok'
+      )
+    } catch (err) {
+      toast(`加载下一页失败：${err.message}`, 'err')
+      if (pagerBanner) pagerBanner.textContent = `加载下一页失败：${err.message}`
+    } finally {
+      pagerLoading = false
+      updateLoadMoreButton()
+    }
+  }
+
   function initAutoPager() {
     if (pagerInitialized) return
     const listEl = document.querySelector('.movie-list')
     if (!listEl) return
-    nextPageUrl = findNextPageHref(document)
-    if (!nextPageUrl) return
+    if (!ensureNextPageUrl()) return
     pagerInitialized = true
 
     pagerBanner = document.createElement('div')
@@ -1094,27 +1245,20 @@
 
     const observer = new IntersectionObserver(
       async entries => {
-        if (!prefs.autoPager || pagerLoading || !nextPageUrl) return
+        if (!prefs.autoPager || pagerLoading || !ensureNextPageUrl()) return
         if (!entries.some(e => e.isIntersecting)) return
         pagerLoading = true
-        const target = nextPageUrl
+        updateLoadMoreButton()
         pagerBanner.textContent = '正在加载下一页…'
         try {
-          const resp = await fetch(target, { credentials: 'same-origin' })
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-          const html = await resp.text()
-          const doc = new DOMParser().parseFromString(html, 'text/html')
-          const newItems = Array.from(doc.querySelectorAll('.movie-list .item'))
-          for (const item of newItems) {
-            listEl.appendChild(document.importNode(item, true))
-          }
-          nextPageUrl = findNextPageHref(doc)
-          pagerBanner.textContent = nextPageUrl ? `已自动加载 +${newItems.length} 部` : '已到达最后一页'
+          const added = await fetchAndAppendNextPage()
+          pagerBanner.textContent = nextPageUrl ? `已自动加载 +${added} 部` : '已到达最后一页'
           await scanListCards(false)
         } catch (err) {
           pagerBanner.textContent = `自动翻页失败：${err.message}`
         } finally {
           pagerLoading = false
+          updateLoadMoreButton()
         }
       },
       { rootMargin: '280px' }
@@ -1146,10 +1290,141 @@
     return null
   }
 
-  function enhanceMagnets(detail) {
-    const rows = Array.from(document.querySelectorAll('#magnets-content .item'))
+  function scoreMagnetRow(row, href, text) {
+    const isEd2k = /^ed2k:\/\//i.test(href)
+    const hexMatch = href.match(/btih:([0-9a-fA-F]{40})/)
+    const tagText = Array.from(row.querySelectorAll('.tag, .tags span'))
+      .map(el => (el.textContent || '').trim())
+      .join(' ')
+    const hasOfficialSub = /字幕|sub/i.test(tagText)
+    const hasOfficialHD = /高清|\bhd\b/i.test(tagText)
+    const hasNameSub = /中字|字幕|-c\b|-ch\b|-uc\b|cnsub/i.test(text)
+    const has4K = /4k|2160p/i.test(text)
+    const hasHD = hasOfficialHD || has4K || /高清|1080p|\bhd\b|fhd/i.test(text)
+    const hasRestored = /restored|prob4|ai修复|去码/i.test(text)
+    const hasUncensored = hasRestored || /破解|無碼|无码|-uc\b|-u\b|leaked|流出/i.test(text)
+
+    let score = 0
+    const reasons = []
+    const mode = prefs.magnetPref || 'hd_sub'
+
+    if (mode === 'uncensored') {
+      if (hasUncensored) {
+        score += 65
+        reasons.push(hasRestored ? 'AI修复' : '无码')
+      }
+      if (hasOfficialSub) {
+        score += 45
+        reasons.push('中字')
+      } else if (hasNameSub) {
+        score += 32
+        reasons.push('中字')
+      }
+      if (hasOfficialHD || has4K) {
+        score += has4K ? 38 : 30
+        reasons.push(has4K ? '4K' : '高清')
+      } else if (hasHD) {
+        score += 18
+        reasons.push('高清')
+      }
+    } else if (mode === 'restored') {
+      if (hasRestored) {
+        score += 80
+        reasons.push('AI修复')
+      } else if (hasUncensored) {
+        score += 40
+        reasons.push('无码')
+      }
+      if (hasOfficialSub) {
+        score += 45
+        reasons.push('中字')
+      } else if (hasNameSub) {
+        score += 30
+        reasons.push('中字')
+      }
+      if (hasOfficialHD || has4K) {
+        score += has4K ? 38 : 28
+        reasons.push(has4K ? '4K' : '高清')
+      } else if (hasHD) {
+        score += 18
+        reasons.push('高清')
+      }
+    } else {
+      // hd_sub: 高清中字正片优先
+      if (hasOfficialSub) {
+        score += 65
+        reasons.push('中字')
+      } else if (hasNameSub) {
+        score += 45
+        reasons.push('中字')
+      }
+      if (hasOfficialHD || has4K) {
+        score += has4K ? 45 : 35
+        reasons.push(has4K ? '4K' : '高清')
+      } else if (hasHD) {
+        score += 20
+        reasons.push('高清')
+      }
+      if (hasUncensored) {
+        score += 12
+        reasons.push(hasRestored ? 'AI修复' : '无码')
+      }
+    }
+
+    let sizeGB = 0
+    let sizeLabel = ''
+    const sizeMatch = text.match(/([\d.]+)\s*(TB|GB|MB|KB)/i)
+    if (sizeMatch) {
+      const val = Number(sizeMatch[1]) || 0
+      const unit = sizeMatch[2].toUpperCase()
+      if (unit === 'TB') sizeGB = val * 1024
+      else if (unit === 'GB') sizeGB = val
+      else if (unit === 'MB') sizeGB = val / 1024
+      else if (unit === 'KB') sizeGB = val / (1024 * 1024)
+      sizeLabel = `${sizeMatch[1]}${unit}`
+    }
+    if (sizeGB >= 3 && sizeGB <= 12) score += 30
+    else if (sizeGB > 12 && sizeGB <= 25) score += 20
+    else if (sizeGB >= 2 && sizeGB < 3) score += 10
+    else if (sizeGB >= 1 && sizeGB < 2) score -= 15
+    else if (sizeGB > 0 && sizeGB < 1) score -= 65
+    else if (sizeGB > 30) score -= 35
+
+    const fileMatch = text.match(/(\d+)\s*(?:個文件|个文件|files?)/i)
+    if (fileMatch) {
+      const n = Number(fileMatch[1]) || 0
+      if (n >= 1 && n <= 3) score += 15
+      else if (n >= 4 && n <= 6) score += 5
+      else if (n >= 7 && n <= 10) score -= 15
+      else if (n >= 11 && n <= 20) score -= 40
+      else if (n > 20) score -= 75
+    } else {
+      score += 15
+    }
+    if (/合集|打包|預告|预告|sample|promo/i.test(text)) score -= 50
+
+    const summary = [...reasons.slice(0, 2), sizeLabel].filter(Boolean).join('·')
+    return {
+      row,
+      href,
+      hash: hexMatch && !isEd2k ? hexMatch[1].toLowerCase() : '',
+      isEd2k,
+      score,
+      sizeGB,
+      sizeLabel,
+      summary
+    }
+  }
+
+  async function pickBestMagnetFromDetailUrl(detailUrl) {
+    if (!detailUrl) return null
+    const resp = await fetch(detailUrl, { credentials: 'same-origin' })
+    if (!resp.ok) return null
+    const html = await resp.text()
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    const rows = Array.from(doc.querySelectorAll('#magnets-content .item'))
+    const scored = []
     for (const row of rows) {
-      if (row.dataset.j115Bound) continue
       const found = extractRowLink(row)
       if (!found || !found.href) continue
       const href = found.href.trim()
@@ -1157,8 +1432,72 @@
       const hexMatch = href.match(/btih:([0-9a-fA-F]{40})/)
       const b32Match = href.match(/btih:([A-Za-z2-7]{32})/)
       if (!isEd2k && !hexMatch && !b32Match) continue
-      row.dataset.j115Bound = '1'
+      scored.push(scoreMagnetRow(row, href, row.textContent || ''))
+    }
+    if (!scored.length) return null
+    scored.sort((a, b) => b.score - a.score || b.sizeGB - a.sizeGB)
+    return scored[0]
+  }
+
+  async function submitBestOffline(entry, onStage) {
+    let best = null
+    if (entry.href) {
+      try {
+        best = await pickBestMagnetFromDetailUrl(entry.href)
+      } catch (_) {
+        best = null
+      }
+    }
+    if (onStage) onStage('推送中…')
+    const payload = { javdb_id: entry.id, code: entry.code }
+    if (best) {
+      if (best.hash) payload.hash = best.hash
+      else payload.url = best.href
+    }
+    await api('POST', '/api/bridge/offline', payload)
+    return best
+  }
+
+  async function submitBestUpgrade(entry, onStage) {
+    let best = null
+    if (entry.href) {
+      try {
+        best = await pickBestMagnetFromDetailUrl(entry.href)
+      } catch (_) {
+        best = null
+      }
+    }
+    if (onStage) onStage('洗版中…')
+    const payload = {
+      javdb_id: entry.id,
+      code: entry.code,
+      note: best?.summary ? `JavDB 推最佳 (${best.summary})` : 'JavDB 一键洗版'
+    }
+    if (best) {
+      if (best.hash) payload.hash = best.hash
+      else payload.url = best.href
+    }
+    await api('POST', '/api/bridge/upgrade', payload)
+    return best
+  }
+
+  function enhanceMagnets(detail) {
+    const container = document.querySelector('#magnets-content')
+    const rows = Array.from(document.querySelectorAll('#magnets-content .item'))
+    const scored = []
+    for (const row of rows) {
+      const found = extractRowLink(row)
+      if (!found || !found.href) continue
+      const href = found.href.trim()
+      const isEd2k = /^ed2k:\/\//i.test(href)
+      const hexMatch = href.match(/btih:([0-9a-fA-F]{40})/)
+      const b32Match = href.match(/btih:([A-Za-z2-7]{32})/)
+      if (!isEd2k && !hexMatch && !b32Match) continue
       const text = row.textContent || ''
+      scored.push(scoreMagnetRow(row, href, text))
+
+      if (row.dataset.j115Bound) continue
+      row.dataset.j115Bound = '1'
 
       const nameArea = row.querySelector('.magnet-name, .name') || found.anchor
       const tags = []
@@ -1198,6 +1537,24 @@
       const target = row.querySelector('.buttons, .magnet-links') || found.anchor.parentElement
       target.appendChild(btn)
     }
+
+    if (!scored.length) return null
+    for (const item of scored) {
+      item.row.classList.remove('j115-magnet-best')
+      item.row.querySelectorAll('.j115-best-badge').forEach(el => el.remove())
+    }
+    scored.sort((a, b) => b.score - a.score || b.sizeGB - a.sizeGB)
+    const best = scored[0]
+    best.row.classList.add('j115-magnet-best')
+    const badgeTarget = best.row.querySelector('.magnet-name, .name') || best.row
+    const badge = document.createElement('span')
+    badge.className = 'j115-magnet-tag best j115-best-badge'
+    badge.textContent = '🏆 推荐推 115'
+    badgeTarget.insertBefore(badge, badgeTarget.firstChild)
+    if (container && best.row.parentNode === container && container.firstChild !== best.row) {
+      container.insertBefore(best.row, container.firstChild)
+    }
+    return best
   }
 
   async function initDetailPage() {
@@ -1226,7 +1583,7 @@
     `
     anchor.parentNode.insertBefore(panel, anchor.nextSibling)
     panel.querySelector('[data-palette]').addEventListener('click', openQuickPalette)
-    enhanceMagnets(detail)
+    let bestMagnet = enhanceMagnets(detail)
 
     let state = { state: 'none' }
     let lastSubItems = []
@@ -1282,13 +1639,15 @@
       actionsEl.innerHTML = ''
 
       if (state.state === 'library') {
+        const versionInfo = formatLibraryVersionSummary(state)
         const extra = [
-          state.chinese ? '含中字' : '',
+          versionInfo ? `本地：${versionInfo}` : '',
           state.played ? '已看完' : state.progress > 0.02 ? `看到 ${Math.round(state.progress * 100)}%` : ''
         ]
           .filter(Boolean)
           .join(' · ')
-        statusEl.innerHTML = `<span class="j115-badge lib">已在 115 片库</span>${extra ? ` <span style="font-size:12px;color:#d4d4d8;">${extra}</span>` : ''}`
+        const upgradingBadge = state.upgrading ? ' <span class="j115-badge upgrading">🔄 洗版中</span>' : ''
+        statusEl.innerHTML = `<span class="j115-badge lib">已在 115 片库</span>${upgradingBadge}${extra ? ` <span style="font-size:12px;color:#d4d4d8;">${extra}</span>` : ''}`
         if (!serverLite && state.library_id) {
           actionsEl.insertAdjacentHTML(
             'beforeend',
@@ -1302,6 +1661,44 @@
           extBtn.textContent = `📺 ${playerLabels[prefs.externalPlayer] || '本机播放'}`
           extBtn.addEventListener('click', () => launchExternalPlayer(state.library_id, detail.code))
           actionsEl.appendChild(extBtn)
+
+          const upBtn = document.createElement('button')
+          upBtn.type = 'button'
+          upBtn.className = state.upgrading ? 'j115-btn' : 'j115-btn gold'
+          upBtn.disabled = !!state.upgrading
+          upBtn.title = state.upgrading
+            ? '新版本整理入库后将自动回收旧版到 115 回收站'
+            : '推送当前页最佳资源洗版，新版整理入库后自动把旧版移入 115 回收站'
+          upBtn.textContent = state.upgrading
+            ? '🔄 洗版进行中'
+            : bestMagnet?.summary
+              ? `🔄 洗版推最佳 (${bestMagnet.summary})`
+              : '🔄 洗版推最佳'
+          upBtn.addEventListener('click', async () => {
+            upBtn.disabled = true
+            upBtn.textContent = '提交洗版中…'
+            try {
+              const payload = {
+                javdb_id: detail.id,
+                code: detail.code,
+                note: bestMagnet?.summary ? `详情页推最佳 (${bestMagnet.summary})` : '详情页一键洗版'
+              }
+              if (bestMagnet) {
+                if (bestMagnet.hash) payload.hash = bestMagnet.hash
+                else payload.url = bestMagnet.href
+              }
+              await api('POST', '/api/bridge/upgrade', payload)
+              state = { ...state, upgrading: true }
+              renderDetailControls()
+              toast(`${detail.code} 洗版已提交，新版入库后将自动把旧版移入 115 回收站`, 'ok')
+              refreshHud()
+            } catch (err) {
+              toast(`洗版失败：${err.message}`, 'err')
+              upBtn.disabled = false
+              upBtn.textContent = bestMagnet?.summary ? `🔄 洗版推最佳 (${bestMagnet.summary})` : '🔄 洗版推最佳'
+            }
+          })
+          actionsEl.appendChild(upBtn)
 
           const colBtn = document.createElement('button')
           colBtn.type = 'button'
@@ -1359,6 +1756,35 @@
         statusEl.innerHTML = state.ignored
           ? '<span class="j115-badge ignored">已屏蔽</span>'
           : '<span style="color:#d4d4d8;">未入库</span>'
+        if (bestMagnet) {
+          const bestBtn = document.createElement('button')
+          bestBtn.type = 'button'
+          bestBtn.className = 'j115-btn gold'
+          bestBtn.textContent = bestMagnet.summary
+            ? `⚡ 推最佳 (${bestMagnet.summary})`
+            : '⚡ 一键推最佳资源'
+          bestBtn.addEventListener('click', async () => {
+            bestBtn.disabled = true
+            bestBtn.textContent = '推送中…'
+            try {
+              const payload = { javdb_id: detail.id, code: detail.code }
+              if (bestMagnet.hash) payload.hash = bestMagnet.hash
+              else payload.url = bestMagnet.href
+              await api('POST', '/api/bridge/offline', payload)
+              state = { ...state, state: 'saving', download_percent: 0 }
+              renderDetailControls()
+              toast(`${detail.code} 已推送最佳推荐资源到 115 离线`, 'ok')
+              refreshHud()
+            } catch (err) {
+              toast(`推送失败：${err.message}`, 'err')
+              bestBtn.disabled = false
+              bestBtn.textContent = bestMagnet.summary
+                ? `⚡ 推最佳 (${bestMagnet.summary})`
+                : '⚡ 一键推最佳资源'
+            }
+          })
+          actionsEl.appendChild(bestBtn)
+        }
         const dlBtn = document.createElement('button')
         dlBtn.type = 'button'
         dlBtn.className = 'j115-btn blue'
@@ -1517,7 +1943,8 @@
             `
             container.appendChild(row)
           }
-          enhanceMagnets(detail)
+          bestMagnet = enhanceMagnets(detail)
+          renderDetailControls()
         }
         toast(`已补全 ${extras.length} 条额外磁力`, 'ok')
         busBtn.textContent = `🧲 已补全 +${extras.length}`
@@ -1769,7 +2196,6 @@
         }
       } else if (hudTab === 'settings') {
         const toggles = [
-          ['hoverPreview', '列表悬停高清剧照预览'],
           ['autoSubCheck', '详情页自动预检外挂字幕'],
           ['autoPager', '列表页滚到底部自动翻页'],
           ['syncWant', '点 JavDB「想看」自动同步订阅']
@@ -1785,6 +2211,14 @@
               </label>`
               )
               .join('')}
+            <div class="j115-hud-row">
+              <span>最佳资源偏好</span>
+              <select class="j115-select" data-magnet-pref>
+                <option value="hd_sub" ${(prefs.magnetPref || 'hd_sub') === 'hd_sub' ? 'selected' : ''}>高清中字正片优先</option>
+                <option value="uncensored" ${prefs.magnetPref === 'uncensored' ? 'selected' : ''}>无码/破解优先</option>
+                <option value="restored" ${prefs.magnetPref === 'restored' ? 'selected' : ''}>AI修复(restored)优先</option>
+              </select>
+            </div>
             <div class="j115-hud-row">
               <span>本机播放器协议</span>
               <select class="j115-select" data-player>
@@ -1805,6 +2239,12 @@
             if (key === 'autoPager' && cb.checked) initAutoPager()
             applyVisibilityFilter()
           })
+        })
+        body.querySelector('[data-magnet-pref]').addEventListener('change', e => {
+          const next = e.target.value
+          savePrefs({ magnetPref: next })
+          api('PUT', '/api/bridge/preferences', { magnet_prefer: next }).catch(() => {})
+          toast('已切换并同步最佳资源偏好，刷新详情页生效', 'ok')
         })
         body.querySelector('[data-player]').addEventListener('change', e => {
           savePrefs({ externalPlayer: e.target.value })
@@ -1907,6 +2347,9 @@
     try {
       const ping = await api('GET', '/api/bridge/ping')
       serverLite = !!ping.lite
+      if (ping.magnet_prefer && ['hd_sub', 'uncensored', 'restored'].includes(ping.magnet_prefer)) {
+        savePrefs({ magnetPref: ping.magnet_prefer })
+      }
     } catch (_) {
       // Errors surface in toolbar/HUD cleanly.
     }

@@ -18,7 +18,7 @@ import (
 type BridgeManager interface {
 	Status() bridge.Status
 	VerifyToken(token string) bool
-	UpdateConfig(ctx context.Context, enabled *bool, serverURL *string) (bridge.Status, error)
+	UpdateConfig(ctx context.Context, enabled *bool, serverURL *string, magnetPrefer *string) (bridge.Status, error)
 	RotateToken(ctx context.Context) (bridge.Status, error)
 	SetIgnored(ctx context.Context, code string, ignored bool) (int, error)
 	ClearIgnored(ctx context.Context) error
@@ -89,18 +89,36 @@ func bridgeSettingsHandler(mgr BridgeManager, publicURL string) gin.HandlerFunc 
 func bridgeSettingsUpdateHandler(mgr BridgeManager, publicURL string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		input, ok := bindJSON[struct {
-			Enabled   *bool   `json:"enabled"`
-			ServerURL *string `json:"server_url"`
+			Enabled      *bool   `json:"enabled"`
+			ServerURL    *string `json:"server_url"`
+			MagnetPrefer *string `json:"magnet_prefer"`
 		}](c)
 		if !ok {
 			return
 		}
-		st, err := mgr.UpdateConfig(c.Request.Context(), input.Enabled, input.ServerURL)
+		st, err := mgr.UpdateConfig(c.Request.Context(), input.Enabled, input.ServerURL, input.MagnetPrefer)
 		if err != nil {
 			c.Error(err)
 			return
 		}
 		respond(c, buildBridgeSettingsResponse(c, st, publicURL), nil)
+	}
+}
+
+func bridgePreferencesUpdateHandler(mgr BridgeManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		input, ok := bindJSON[struct {
+			MagnetPrefer string `json:"magnet_prefer" binding:"required"`
+		}](c)
+		if !ok {
+			return
+		}
+		st, err := mgr.UpdateConfig(c.Request.Context(), nil, nil, &input.MagnetPrefer)
+		if err != nil {
+			c.Error(err)
+			return
+		}
+		respond(c, gin.H{"magnet_prefer": st.MagnetPrefer}, nil)
 	}
 }
 
@@ -200,6 +218,7 @@ func bridgePingHandler(deps Dependencies) gin.HandlerFunc {
 			"version":       bridge.ScriptVersion,
 			"lite":          deps.Lite,
 			"connected_115": connected115,
+			"magnet_prefer": deps.Bridge.Status().MagnetPrefer,
 		}, nil)
 	}
 }
@@ -259,6 +278,46 @@ func bridgeOfflineAddHandler(mgr OfflineManager) gin.HandlerFunc {
 		}
 		sub, err := mgr.Add(c.Request.Context(), input.JavDBID, input.Hash)
 		accepted(c, sub, err)
+	}
+}
+
+func bridgeUpgradeHandler(library LibraryManager, offlineMgr OfflineManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		upgrader, ok := library.(libraryUpgrader)
+		if !ok {
+			c.Error(domain.E(domain.KindNotFound, "不支持洗版升级", nil))
+			return
+		}
+		input, ok := bindJSON[struct {
+			JavDBID string `json:"javdb_id" binding:"max=64"`
+			Code    string `json:"code" binding:"max=64"`
+			Hash    string `json:"hash" binding:"omitempty,len=40,hexadecimal"`
+			URL     string `json:"url" binding:"omitempty,max=4096"`
+			Note    string `json:"note" binding:"omitempty,max=120"`
+		}](c)
+		if !ok {
+			return
+		}
+		note := strings.TrimSpace(input.Note)
+		if note == "" {
+			note = "JavDB 油猴一键洗版"
+		}
+		ticket, err := upgrader.RegisterUpgrade(c.Request.Context(), 0, input.JavDBID, input.Code, note)
+		if err != nil {
+			c.Error(err)
+			return
+		}
+		javdbID := strings.TrimSpace(input.JavDBID)
+		if javdbID == "" {
+			javdbID = ticket.JavDBID
+		}
+		sub, err := submitUpgradeOffline(c.Request.Context(), offlineMgr, javdbID, ticket.Code, input.Hash, input.URL)
+		if err != nil {
+			_ = upgrader.CancelUpgrade(c.Request.Context(), ticket.ID)
+			c.Error(err)
+			return
+		}
+		accepted(c, gin.H{"upgrade": ticket, "submission": sub}, nil)
 	}
 }
 

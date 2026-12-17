@@ -1,5 +1,11 @@
 import { Link } from '@tanstack/react-router'
-import { LayoutGridIcon, ListIcon, LoaderCircleIcon } from 'lucide-react'
+import {
+  DicesIcon,
+  LayoutGridIcon,
+  ListIcon,
+  LoaderCircleIcon,
+  ShieldCheckIcon
+} from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -33,9 +39,11 @@ import {
 } from '@/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
+import { LibraryAuditDialog } from '@/features/library/audit-dialog'
 import { LibraryFilters } from '@/features/library/filters'
 import { LibraryTable, LibraryTableSkeleton } from '@/features/library/library-table'
 import { LibraryMovieCard } from '@/features/library/movie-card'
+import { RandomPickerDialog } from '@/features/library/random-dialog'
 import { LibraryScanButton } from '@/features/library/scan-button'
 import { ScanProgressView } from '@/features/tasks/scan-progress'
 import { useTaskConnection } from '@/features/tasks/task-events'
@@ -92,6 +100,8 @@ export function LibraryPage({
   const [batch, setBatch] = useState<BulkBatch>()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleteCloud, setDeleteCloud] = useState(false)
+  const [auditOpen, setAuditOpen] = useState(false)
+  const [randomOpen, setRandomOpen] = useState(false)
   const bulkStats = useRef<BulkStats | undefined>(undefined)
   const selected = selection.key === selectionKey ? selection.ids : noSelection
   const source = library.data?.source
@@ -236,6 +246,14 @@ export function LibraryPage({
   return (
     <AppPage>
       <PageHeader title="媒体库" description={subtitle}>
+        <Button type="button" variant="outline" size="sm" onClick={() => setRandomOpen(true)}>
+          <DicesIcon className="size-4" />
+          今天看什么
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => setAuditOpen(true)}>
+          <ShieldCheckIcon className="size-4" />
+          片库体检
+        </Button>
         <LibraryScanButton
           loading={library.isPending}
           available={!!source}
@@ -380,18 +398,27 @@ export function LibraryPage({
       {selectedMovies.length > 0 ? (
         <div
           aria-live="polite"
-          className="fixed bottom-[calc(74px+env(safe-area-inset-bottom))] left-1/2 z-50 flex max-w-[calc(100vw-2.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-foreground py-2 pr-2 pl-4 text-background shadow-[0_14px_40px_rgba(0,0,0,0.24)] md:bottom-6"
+          className="fixed bottom-[calc(74px+env(safe-area-inset-bottom))] left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-in flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-white/18 bg-zinc-900/88 px-3.5 py-2 text-white shadow-[0_18px_48px_rgba(0,0,0,0.45)] backdrop-blur-2xl duration-200 fade-in slide-in-from-bottom-3 md:bottom-6"
         >
-          <span className="shrink-0 text-xs tracking-wide tabular-nums">
+          <span className="shrink-0 pr-1 font-mono text-xs font-medium tracking-wide tabular-nums">
             已选 {selectedMovies.length} 部
           </span>
+          <button
+            type="button"
+            disabled={!!batch}
+            className="h-8 rounded-full px-2.5 text-xs text-white/75 transition-colors hover:bg-white/12 hover:text-white disabled:opacity-50"
+            onClick={() => selectPage(selectedMovies.length < (library.data?.movies.length ?? 0))}
+          >
+            {selectedMovies.length < (library.data?.movies.length ?? 0) ? '全选本页' : '取消全选'}
+          </button>
+          <span className="h-4 w-px bg-white/15" />
           <Button
             type="button"
             variant="ghost"
             size="sm"
             disabled={bulkDisabled}
             onClick={rescrapeSelected}
-            className="h-9 border border-background/25 px-3 text-xs text-background hover:bg-background/10 hover:text-background sm:h-8"
+            className="h-8 rounded-full border border-white/18 px-3 text-xs text-white hover:bg-white/12 hover:text-white"
           >
             {batch?.action === 'rescrape' ? <LoaderCircleIcon className="animate-spin" /> : null}
             重新刮削
@@ -402,7 +429,7 @@ export function LibraryPage({
             size="sm"
             disabled={bulkDisabled}
             onClick={addSelectedToOffline}
-            className="h-9 border border-background/25 px-3 text-xs text-background hover:bg-background/10 hover:text-background sm:h-8"
+            className="h-8 rounded-full border border-white/18 px-3 text-xs text-white hover:bg-white/12 hover:text-white"
           >
             {batch?.action === 'offline' ? <LoaderCircleIcon className="animate-spin" /> : null}
             加入下载
@@ -417,18 +444,18 @@ export function LibraryPage({
               setDeleteCloud(false)
               setConfirmDelete(true)
             }}
-            className="h-9 border border-destructive/60 px-3 text-xs text-destructive hover:bg-destructive/15 hover:text-destructive sm:h-8"
+            className="h-8 rounded-full border border-red-400/50 px-3 text-xs text-red-300 hover:bg-red-500/20 hover:text-red-200"
           >
             {batch?.action === 'delete' ? <LoaderCircleIcon className="animate-spin" /> : null}
             删除
           </Button>
           <Button
             type="button"
-            variant="secondary"
+            variant="ghost"
             size="sm"
             disabled={!!batch}
             onClick={clearSelection}
-            className="h-9 px-3 text-xs sm:h-8"
+            className="h-8 rounded-full px-2.5 text-xs text-white/70 hover:bg-white/12 hover:text-white"
           >
             取消
           </Button>
@@ -497,6 +524,8 @@ export function LibraryPage({
           />
         )
       )}
+      {auditOpen ? <LibraryAuditDialog open={auditOpen} onOpenChange={setAuditOpen} /> : null}
+      {randomOpen ? <RandomPickerDialog open={randomOpen} onOpenChange={setRandomOpen} /> : null}
     </AppPage>
   )
 }

@@ -314,6 +314,7 @@ func TestClientLogsInWithCaptchaAndSendsBearerToken(t *testing.T) {
 
 	client, err := New(Options{
 		DeviceUUID: "00000000-0000-4000-8000-000000000000",
+		Device:     DeviceCredentials{DeviceID: "dev-1", DeviceSecret: "sec-1"},
 		CachedHost: server.URL,
 	})
 	if err != nil {
@@ -357,6 +358,7 @@ func TestRouteProbeResultsRemainIndependentOfActiveSelection(t *testing.T) {
 	defer func() { bootstrapHosts = originalHosts }()
 	client, err := New(Options{
 		DeviceUUID: "00000000-0000-4000-8000-000000000000",
+		Device:     DeviceCredentials{DeviceID: "dev-1", DeviceSecret: "sec-1"},
 		CachedHost: server.URL, CachedLatency: 125 * time.Millisecond,
 	})
 	if err != nil {
@@ -423,7 +425,10 @@ func TestClientReselectKeepsBootstrapWithMalformedBackupData(t *testing.T) {
 			originalHosts := bootstrapHosts
 			bootstrapHosts = []string{server.URL}
 			defer func() { bootstrapHosts = originalHosts }()
-			client, err := New(Options{DeviceUUID: "00000000-0000-4000-8000-000000000000"})
+			client, err := New(Options{
+				DeviceUUID: "00000000-0000-4000-8000-000000000000",
+				Device:     DeviceCredentials{DeviceID: "dev-1", DeviceSecret: "sec-1"},
+			})
 			if err != nil {
 				t.Fatal(err)
 			}

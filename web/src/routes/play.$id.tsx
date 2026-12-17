@@ -72,10 +72,11 @@ function PlayRoute() {
             <button
               type="button"
               aria-label="返回"
-              className="flex size-10 shrink-0 items-center justify-center rounded-full border border-white/20 bg-black/25 text-white backdrop-blur-md transition-colors hover:border-white/35 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:outline-none"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-white/18 bg-black/35 px-3.5 text-xs font-medium text-white/95 shadow-[0_6px_24px_rgba(0,0,0,0.35)] backdrop-blur-xl transition-all hover:border-white/35 hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:outline-none"
               onClick={goBack}
             >
-              <ArrowLeftIcon className="size-5" />
+              <ArrowLeftIcon className="size-3.5" />
+              <span>返回</span>
             </button>
           }
           onBack={goBack}

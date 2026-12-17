@@ -1,6 +1,8 @@
 import { Link, type LinkProps } from '@tanstack/react-router'
 import {
   ArchiveIcon,
+  BarChart3Icon,
+  BellIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -11,18 +13,24 @@ import {
   GlobeIcon,
   HardDriveIcon,
   ImageOffIcon,
+  LinkIcon,
   LoaderCircleIcon,
   PaletteIcon,
+  PlayIcon,
+  PuzzleIcon,
   RotateCcwIcon,
   SettingsIcon,
   SkipForwardIcon,
+  SparklesIcon,
   TvIcon,
   XIcon,
   type LucideIcon
 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
+import { toast } from 'sonner'
 
 import { useLite } from '@/api/auth'
+import { describeApiError } from '@/api/client'
 import { useDataInfo } from '@/api/data'
 import { type LibraryFilter, useLibraryMovies } from '@/api/library'
 import { useTestNetwork, useNetworkConfig } from '@/api/network'
@@ -32,7 +40,7 @@ import {
   useOfflineActivity,
   useOfflineControl
 } from '@/api/offline'
-import { useFailedItems } from '@/api/organize'
+import { useFailedItems, useOrganizeConfig, useRunOrganize } from '@/api/organize'
 import { usePanAccount } from '@/api/pan'
 import {
   isScanTask,
@@ -46,7 +54,17 @@ import { AppPage } from '@/components/app-page'
 import { InlineError } from '@/components/error-state'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
 import { Progress } from '@/components/ui/progress'
+import { LibraryAuditDialog } from '@/features/library/audit-dialog'
+import { ManualOfflineDialog } from '@/features/organize/page'
 import { downloadStatus } from '@/features/tasks/download-status'
 import { scanCount, scanKind, scanStatus } from '@/features/tasks/scan-status'
 import { useTaskConnection } from '@/features/tasks/task-events'
@@ -54,9 +72,43 @@ import { formatSize } from '@/lib/format'
 import { cn } from 'cn'
 
 export function MePage() {
+  const [auditOpen, setAuditOpen] = useState(false)
+  const [manualOpen, setManualOpen] = useState(false)
+  const organizeCfg = useOrganizeConfig()
+  const runOrganize = useRunOrganize()
+  const organizeEnabled = organizeCfg.data?.rules?.some(rule => rule.enabled) ?? false
+
   return (
     <AppPage contentClassName="gap-0">
-      <PageHeader title="概览" description="扫描、下载、整理、备份与设置。" />
+      <PageHeader title="概览" description="扫描、下载、整理、洗版、备份与设置。">
+        <Button type="button" variant="outline" size="sm" onClick={() => setManualOpen(true)}>
+          <LinkIcon className="size-3.5" />
+          提交离线
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!organizeEnabled || runOrganize.isPending}
+          onClick={() =>
+            runOrganize.mutate(undefined, {
+              onSuccess: () => toast.success('已触发立即整理，稍后可在整理日志查看结果'),
+              onError: error => toast.error(describeApiError(error))
+            })
+          }
+        >
+          {runOrganize.isPending ? (
+            <LoaderCircleIcon className="size-3.5 animate-spin" />
+          ) : (
+            <PlayIcon className="size-3.5" />
+          )}
+          立即整理
+        </Button>
+        <Button type="button" size="sm" onClick={() => setAuditOpen(true)}>
+          <SparklesIcon className="size-3.5" />
+          洗版与体检
+        </Button>
+      </PageHeader>
       <Stats />
       <TaskConsole />
       <div className="grid gap-10 border-t border-border pt-7 lg:grid-cols-2 lg:gap-12">
@@ -64,6 +116,10 @@ export function MePage() {
         <Status />
       </div>
       <Shortcuts />
+      <ManualOfflineDialog open={manualOpen} onOpenChange={setManualOpen} />
+      {auditOpen ? (
+        <LibraryAuditDialog open={auditOpen} onOpenChange={setAuditOpen} initialTab="upgrade" />
+      ) : null}
     </AppPage>
   )
 }
@@ -82,9 +138,13 @@ function Stats() {
   const account = usePanAccount()
   const connected = account.data?.connected && account.data.account
   const space = connected ? connected.space : undefined
+  const spacePct =
+    space && space.total.bytes > 0
+      ? Math.min(100, Math.round((space.used.bytes / space.total.bytes) * 100))
+      : undefined
 
   return (
-    <section aria-label="管理统计" className="grid grid-cols-2 gap-2 py-6 lg:grid-cols-4">
+    <section aria-label="管理统计" className="grid grid-cols-2 gap-2.5 py-6 lg:grid-cols-4">
       <StatCard
         label="影片"
         value={total}
@@ -106,26 +166,46 @@ function Stats() {
       <StatCard
         label="待整理"
         value={unsorted}
+        warn={(unsorted ?? 0) > 0}
         caption="失败目录中的片子"
         link={{ to: '/organize' }}
       />
       <StatCard
         label="刮削失败"
         value={failed}
+        warn={(failed ?? 0) > 0}
         caption={failed === undefined ? '正在读取' : failed ? '需要处理' : '暂无异常'}
         link={{ to: '/browse', search: { problem: 'failed' } }}
       />
       <StatCard
-        label="存储"
+        label="115 存储"
         value={space?.used.formatted}
         caption={
           account.isPending
             ? '正在读取 115'
             : account.data?.connected
-              ? `115 · 剩余 ${space?.remaining.formatted ?? '—'}`
+              ? `总 ${space?.total.formatted ?? '—'} · 剩余 ${space?.remaining.formatted ?? '—'}`
               : '115 未连接'
         }
-        link={{ to: '/settings', search: { tab: 'general' } }}
+        link={{ to: '/insights' }}
+        extra={
+          spacePct !== undefined ? (
+            <div className="mt-3 space-y-1">
+              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div
+                  className={cn(
+                    'h-full rounded-full transition-all',
+                    spacePct >= 90 ? 'bg-destructive' : 'bg-gold'
+                  )}
+                  style={{ width: `${spacePct}%` }}
+                />
+              </div>
+              <p className="font-mono text-[10px] text-muted-foreground/80 tabular-nums">
+                已用 {spacePct}% · 点此查看空间分布
+              </p>
+            </div>
+          ) : null
+        }
       />
     </section>
   )
@@ -136,19 +216,31 @@ function StatCard({
   value,
   caption,
   link,
+  warn,
   extra
 }: {
   label: string
   value?: number | string
   caption: string
   link: LinkProps
+  warn?: boolean
   extra?: ReactNode
 }) {
   return (
-    <article className="rounded-lg border border-border bg-card/55 px-4 py-3.5">
+    <article
+      className={cn(
+        'rounded-xl border border-border bg-card/55 px-4 py-3.5 transition-colors hover:border-foreground/20 hover:bg-card/85',
+        warn && 'border-warning/35'
+      )}
+    >
       <Link {...link} className="block">
         <p className="text-[11px] tracking-wide text-muted-foreground">{label}</p>
-        <p className="mt-1.5 font-mono text-[25px] leading-none tracking-[-0.03em] tabular-nums">
+        <p
+          className={cn(
+            'mt-1.5 font-mono text-[25px] leading-none tracking-[-0.03em] tabular-nums',
+            warn && 'text-warning'
+          )}
+        >
           {value ?? '—'}
         </p>
         <p className="mt-2 font-mono text-[10px] text-muted-foreground/70">{caption}</p>
@@ -181,6 +273,7 @@ function TaskConsole() {
   const retry = useRetryTask()
   const cancel = useOfflineControl('cancel')
   const next = useOfflineControl('next')
+  const [confirmCancel, setConfirmCancel] = useState<ConsoleTask>()
   const offlineTasks = (offline.data?.tasks ?? []).filter(
     task => isOfflineTaskActive(task) || task.status === 'failed'
   )
@@ -245,14 +338,51 @@ function TaskConsole() {
               cancelling={cancel.isPending}
               switching={next.isPending}
               onRetry={id => retry.mutate(id)}
-              onCancel={row => {
-                if (window.confirm(`取消 ${row.title}？`)) cancel.mutate(row.cancelID!)
-              }}
+              onCancel={row => setConfirmCancel(row)}
               onSwitch={id => next.mutate(id)}
             />
           ))}
         </ul>
       )}
+      <Dialog
+        open={!!confirmCancel}
+        onOpenChange={open => {
+          if (!open && !cancel.isPending) setConfirmCancel(undefined)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>取消离线任务</DialogTitle>
+            <DialogDescription>
+              确定要取消 {confirmCancel?.title} 的 115 离线下载任务吗？
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={cancel.isPending}
+              onClick={() => setConfirmCancel(undefined)}
+            >
+              保留
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={cancel.isPending || !confirmCancel?.cancelID}
+              onClick={() => {
+                if (!confirmCancel?.cancelID) return
+                cancel.mutate(confirmCancel.cancelID, {
+                  onSettled: () => setConfirmCancel(undefined)
+                })
+              }}
+            >
+              {cancel.isPending ? <LoaderCircleIcon className="animate-spin" /> : null}
+              确认取消
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   )
 }
@@ -559,37 +689,80 @@ function Status() {
 }
 
 function Shortcuts() {
-  const links: Array<{ icon: LucideIcon; label: string; link: LinkProps }> = [
+  const links: Array<{ icon: LucideIcon; label: string; desc: string; link: LinkProps }> = [
+    {
+      icon: BarChart3Icon,
+      label: '片库画像与空间',
+      desc: '演员/片商排行与占用分布',
+      link: { to: '/insights' }
+    },
+    {
+      icon: PuzzleIcon,
+      label: '油猴伴侣插件',
+      desc: 'JavDB 推最佳、洗版与令牌',
+      link: { to: '/settings', search: { tab: 'bridge' } }
+    },
+    {
+      icon: BellIcon,
+      label: '消息通知推送',
+      desc: 'Telegram / Bark / Webhook',
+      link: { to: '/settings', search: { tab: 'notify' } }
+    },
     {
       icon: FolderInputIcon,
       label: '整理规则',
+      desc: '整理目录、周期与重名策略',
       link: { to: '/settings', search: { tab: 'organize' } }
     },
-    { icon: TvIcon, label: 'Emby 与播放器', link: { to: '/settings', search: { tab: 'emby' } } },
-    { icon: FilmIcon, label: '刮削来源', link: { to: '/settings', search: { tab: 'scraping' } } },
-    { icon: GlobeIcon, label: '网络代理', link: { to: '/settings', search: { tab: 'network' } } },
+    {
+      icon: FilmIcon,
+      label: '刮削与 JavDB',
+      desc: '元数据来源与账号验证码',
+      link: { to: '/settings', search: { tab: 'scraping' } }
+    },
+    {
+      icon: TvIcon,
+      label: 'Emby 与播放器',
+      desc: 'STRM 导出与媒体服务器联动',
+      link: { to: '/settings', search: { tab: 'emby' } }
+    },
+    {
+      icon: GlobeIcon,
+      label: '网络代理',
+      desc: 'HTTP / SOCKS5 代理配置',
+      link: { to: '/settings', search: { tab: 'network' } }
+    },
     {
       icon: PaletteIcon,
       label: '外观与隐私',
+      desc: '主题、模糊遮罩与备份',
       link: { to: '/settings', search: { tab: 'general' } }
     },
-    { icon: SettingsIcon, label: '全部设置', link: { to: '/settings' } }
+    {
+      icon: SettingsIcon,
+      label: '全部设置',
+      desc: '115 账号与全局选项',
+      link: { to: '/settings' }
+    }
   ]
   return (
     <section className="border-t border-border pt-6">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-sm font-medium tracking-[0.08em]">快捷操作</h2>
-        <span className="font-mono text-[10px] text-muted-foreground/70">SETTINGS</span>
+        <h2 className="text-sm font-medium tracking-[0.08em]">快捷入口</h2>
+        <span className="font-mono text-[10px] text-muted-foreground/70">SHORTCUTS</span>
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
         {links.map(item => (
           <Link
             key={item.label}
             {...item.link}
-            className="flex min-h-11 items-center gap-2.5 rounded-md border border-border px-3 text-xs tracking-wide text-muted-foreground transition-colors hover:border-foreground/20 hover:bg-card hover:text-foreground"
+            className="flex items-start gap-3 rounded-xl border border-border bg-card/40 px-3.5 py-3 text-xs transition-colors hover:border-foreground/20 hover:bg-card"
           >
-            <item.icon className="size-4" strokeWidth={1.5} />
-            {item.label}
+            <item.icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+            <div className="min-w-0">
+              <div className="font-medium text-foreground">{item.label}</div>
+              <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{item.desc}</div>
+            </div>
           </Link>
         ))}
       </div>

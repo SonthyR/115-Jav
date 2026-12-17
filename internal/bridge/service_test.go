@@ -42,11 +42,12 @@ func TestBridgeConfigTokenAndIgnored(t *testing.T) {
 	// Disable should reject even valid token.
 	disabled := false
 	server := "http://192.168.1.10:20030/"
-	updated, err := svc.UpdateConfig(ctx, &disabled, &server)
+	prefer := "uncensored"
+	updated, err := svc.UpdateConfig(ctx, &disabled, &server, &prefer)
 	if err != nil {
 		t.Fatalf("UpdateConfig: %v", err)
 	}
-	if updated.Enabled || updated.ServerURL != "http://192.168.1.10:20030" {
+	if updated.Enabled || updated.ServerURL != "http://192.168.1.10:20030" || updated.MagnetPrefer != "uncensored" {
 		t.Fatalf("unexpected updated config: %+v", updated)
 	}
 	if svc.VerifyToken(initial.Token) {
@@ -55,13 +56,13 @@ func TestBridgeConfigTokenAndIgnored(t *testing.T) {
 
 	// Invalid server URL should be rejected.
 	bad := "ftp://example.com"
-	if _, err := svc.UpdateConfig(ctx, nil, &bad); err == nil {
+	if _, err := svc.UpdateConfig(ctx, nil, &bad, nil); err == nil {
 		t.Fatalf("expected invalid server_url error")
 	}
 
 	// Re-enable and rotate token.
 	enabled := true
-	if _, err := svc.UpdateConfig(ctx, &enabled, nil); err != nil {
+	if _, err := svc.UpdateConfig(ctx, &enabled, nil, nil); err != nil {
 		t.Fatalf("re-enable: %v", err)
 	}
 	rotated, err := svc.RotateToken(ctx)

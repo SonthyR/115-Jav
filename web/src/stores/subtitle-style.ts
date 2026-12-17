@@ -10,10 +10,10 @@ export type SubtitleStyle = {
 }
 
 export const defaultSubtitleStyle: SubtitleStyle = {
-  size: 100,
+  size: 110,
   color: '#ffffff',
-  background: 0.5,
-  offset: 8
+  background: 0,
+  offset: 14
 }
 
 type SubtitleStyleState = SubtitleStyle & {

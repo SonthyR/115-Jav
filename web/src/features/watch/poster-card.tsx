@@ -11,7 +11,7 @@ import { cn } from 'cn'
 
 export function PosterGrid({ children }: { children: ReactNode }) {
   return (
-    <div className="grid grid-cols-2 gap-x-3.5 gap-y-7 sm:grid-cols-4 sm:gap-y-9 lg:grid-cols-6">
+    <div className="grid grid-cols-2 gap-x-3.5 gap-y-7 sm:grid-cols-4 sm:gap-y-8 lg:grid-cols-6 xl:grid-cols-7">
       {children}
     </div>
   )
@@ -25,7 +25,7 @@ export function PosterCard({ movie, className }: { movie: LibraryMovie; classNam
   const year = movie.release_date?.slice(0, 4)
   return (
     <div className={cn('group min-w-0', className)}>
-      <div className="relative aspect-2/3 overflow-hidden rounded-[9px] bg-muted">
+      <div className="relative aspect-2/3 overflow-hidden rounded-[10px] bg-muted transition-shadow duration-200 group-hover:shadow-[0_12px_28px_rgba(0,0,0,0.32)]">
         <Link
           to="/movie/$id"
           params={{ id: String(movie.id) }}

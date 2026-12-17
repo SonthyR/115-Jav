@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/ppxb/miyabi/internal/javdb"
 )
 
 // ErrDoNotCache indicates the loaded value should be returned to waiters
@@ -126,6 +128,8 @@ func cachedJavDB[T any](ctx context.Context, service *Service, cache *responseCa
 			if routeErr := service.persistActiveRoute(ctx); routeErr != nil {
 				slog.WarnContext(ctx, "failed to persist active JavDB route", "error", routeErr)
 			}
+		} else if errors.Is(err, javdb.ErrCaptchaRequired) && service.onAuthExpired != nil {
+			service.onAuthExpired()
 		}
 		return value, err
 	})

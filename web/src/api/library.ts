@@ -86,11 +86,13 @@ export type LibraryFilter = {
   collection?: number
   watched?: LibraryWatched
   problem?: LibraryProblem
+  subtitle?: LibrarySubtitle
 }
 
 export type LibraryWatched = 'yes' | 'no'
 // Movies needing attention: failed scrapes, no artwork, or several videos.
 export type LibraryProblem = 'failed' | 'nocover' | 'versions'
+export type LibrarySubtitle = 'has' | 'external' | 'missing'
 
 export type LibraryFacetKind = 'actor' | 'maker' | 'series' | 'tag' | 'year'
 
@@ -148,7 +150,8 @@ export function useLibraryMovies(
           year: filter.year,
           collection: filter.collection,
           watched: filter.watched,
-          problem: filter.problem
+          problem: filter.problem,
+          subtitle: filter.subtitle
         },
         signal
       ),
@@ -212,4 +215,339 @@ function cacheScanTask(queryClient: QueryClient, task: ScanTask, previous: Task[
 // The GFriends portrait, cached by the backend; it answers 404 when there is none.
 export function actorAvatarURL(name: string) {
   return `/api/actors/avatar?name=${encodeURIComponent(name)}`
+}
+
+export type AuditFile = {
+  id: number
+  name: string
+  size: number
+  chinese: boolean
+  uncensored: boolean
+  is_4k: boolean
+  score: number
+  recommended_keep: boolean
+  cloud_backed: boolean
+}
+
+export type AuditDuplicateMovie = {
+  id: number
+  code: string
+  title: string
+  cover?: string
+  poster?: string
+  files: AuditFile[]
+  can_save_bytes: number
+}
+
+export type AuditLowQualityMovie = {
+  id: number
+  code: string
+  title: string
+  cover?: string
+  poster?: string
+  file_name: string
+  size: number
+}
+
+export type AuditJunkFile = {
+  file_id: number
+  movie_id: number
+  code: string
+  title: string
+  cover?: string
+  poster?: string
+  name: string
+  size: number
+  reason: 'promo_duplicate' | 'strm_leftover' | string
+  reason_label: string
+  cloud_backed: boolean
+}
+
+export type AuditReport = {
+  total_movies: number
+  duplicates: AuditDuplicateMovie[]
+  low_quality: AuditLowQualityMovie[]
+  junk_files: AuditJunkFile[]
+  missing_subtitle_count: number
+  scrape_failed_count: number
+}
+
+export function useLibraryAudit(enabled: boolean) {
+  return useQuery({
+    queryKey: [...libraryKeys.all, 'audit'],
+    queryFn: ({ signal }) => apiGet<AuditReport>('/api/library/audit', undefined, signal),
+    enabled,
+    staleTime: 0
+  })
+}
+
+export function useKeepLibraryFile() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      movieID,
+      keepFileID,
+      deleteCloud
+    }: {
+      movieID: number
+      keepFileID: number
+      deleteCloud: boolean
+    }) =>
+      apiPost<{ removed: number }>(`/api/library/movies/${movieID}/files/keep`, {
+        keep_file_id: keepFileID,
+        delete_cloud: deleteCloud
+      }),
+    onSuccess: () => refreshQueries(queryClient, libraryKeys.all)
+  })
+}
+
+export function useDeleteAuditFiles() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ fileIDs, deleteCloud }: { fileIDs: number[]; deleteCloud: boolean }) =>
+      apiPost<{ removed: number }>('/api/library/audit/files/delete', {
+        file_ids: fileIDs,
+        delete_cloud: deleteCloud
+      }),
+    onSuccess: () => refreshQueries(queryClient, libraryKeys.all)
+  })
+}
+
+export type SubtitleBatchStatus = {
+  running: boolean
+  total: number
+  processed: number
+  attached: number
+  skipped: number
+  failed: number
+  current_code?: string
+  missing_count: number
+  last_error?: string
+}
+
+export function useSubtitleBatchState(enabled: boolean) {
+  return useQuery({
+    queryKey: [...libraryKeys.all, 'subtitle-batch'],
+    queryFn: ({ signal }) =>
+      apiGet<SubtitleBatchStatus>('/api/library/subtitles/batch', undefined, signal),
+    enabled,
+    refetchInterval: query => (query.state.data?.running ? 1500 : false)
+  })
+}
+
+export function useStartSubtitleBatch() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (limit: number) =>
+      apiPost<SubtitleBatchStatus>('/api/library/subtitles/batch', { limit }),
+    onSuccess: status => {
+      queryClient.setQueryData([...libraryKeys.all, 'subtitle-batch'], status)
+    }
+  })
+}
+
+export function useCancelSubtitleBatch() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiDelete<SubtitleBatchStatus>('/api/library/subtitles/batch'),
+    onSuccess: status => {
+      queryClient.setQueryData([...libraryKeys.all, 'subtitle-batch'], status)
+    }
+  })
+}
+
+export type RandomOptions = {
+  unwatched?: boolean
+  chinese?: boolean
+  collection?: number
+  actor?: string
+  minRating?: number
+  exclude?: number[]
+}
+
+export type RandomResult = {
+  movie?: LibraryMovie
+  pool_size: number
+}
+
+export function usePickRandomMovie() {
+  return useMutation({
+    mutationFn: (opts: RandomOptions) =>
+      apiGet<RandomResult>('/api/library/random', {
+        unwatched: opts.unwatched ? 'true' : undefined,
+        chinese: opts.chinese ? 'true' : undefined,
+        collection: opts.collection || undefined,
+        actor: opts.actor || undefined,
+        min_rating: opts.minRating || undefined,
+        exclude: opts.exclude?.length ? opts.exclude.join(',') : undefined
+      })
+  })
+}
+
+export type InsightsOverview = {
+  total_movies: number
+  total_files: number
+  total_bytes: number
+  avg_bytes_per_movie: number
+  total_duration_min: number
+  watched_count: number
+  unwatched_count: number
+  chinese_count: number
+  external_sub_count: number
+  uncensored_count: number
+  four_k_count: number
+  small_video_count: number
+  scrape_failed_count: number
+  avg_rating: number
+}
+
+export type InsightBucket = {
+  label: string
+  count: number
+  bytes: number
+}
+
+export type InsightYear = {
+  year: string
+  count: number
+  bytes: number
+}
+
+export type InsightRank = {
+  name: string
+  count: number
+  bytes: number
+  watched: number
+}
+
+export type InsightMovie = {
+  id: number
+  code: string
+  title: string
+  cover?: string
+  poster?: string
+  size_bytes: number
+  file_count: number
+  chinese: boolean
+  uncensored: boolean
+  is_4k: boolean
+}
+
+export type LibraryInsights = {
+  overview: InsightsOverview
+  size_buckets: InsightBucket[]
+  year_trend: InsightYear[]
+  top_actors: InsightRank[]
+  top_actors_by_size: InsightRank[]
+  top_makers: InsightRank[]
+  top_makers_by_size: InsightRank[]
+  top_series: InsightRank[]
+  top_tags: InsightRank[]
+  largest_movies: InsightMovie[]
+}
+
+export function useLibraryInsights(enabled = true) {
+  return useQuery({
+    queryKey: [...libraryKeys.all, 'insights'],
+    queryFn: ({ signal }) => apiGet<LibraryInsights>('/api/library/insights', undefined, signal),
+    enabled,
+    staleTime: 30_000
+  })
+}
+
+export type UpgradeFilter = 'all' | 'small' | 'no_sub' | 'censored'
+
+export type UpgradeCandidate = {
+  id: number
+  code: string
+  title: string
+  javdb_id?: string
+  cover?: string
+  poster?: string
+  rating: number
+  release_date?: string
+  size_bytes: number
+  file_count: number
+  chinese: boolean
+  uncensored: boolean
+  is_4k: boolean
+  reasons: string[]
+  pending: boolean
+}
+
+export type UpgradeRecord = {
+  id: string
+  movie_id: number
+  code: string
+  javdb_id?: string
+  title: string
+  cover?: string
+  poster?: string
+  status: 'pending' | 'done' | 'cancelled'
+  old_summary: string
+  old_size_bytes: number
+  new_summary?: string
+  new_size_bytes?: number
+  note?: string
+  created_at: string
+  completed_at?: string
+}
+
+export type UpgradeOverview = {
+  candidates: UpgradeCandidate[]
+  upgrades: UpgradeRecord[]
+  pending_count: number
+  done_count: number
+  small_count: number
+  no_sub_count: number
+  censored_count: number
+}
+
+export function useLibraryUpgrades(filter: UpgradeFilter, enabled = true) {
+  return useQuery({
+    queryKey: [...libraryKeys.all, 'upgrades', filter],
+    queryFn: ({ signal }) =>
+      apiGet<UpgradeOverview>('/api/library/upgrades', { filter, limit: 80 }, signal),
+    enabled,
+    staleTime: 0
+  })
+}
+
+export function useStartMovieUpgrade() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      movieID,
+      hash,
+      url,
+      note
+    }: {
+      movieID: number
+      hash?: string
+      url?: string
+      note?: string
+    }) =>
+      apiPost<{ upgrade: UpgradeRecord }>(`/api/library/movies/${movieID}/upgrade`, {
+        hash,
+        url,
+        note
+      }),
+    onSuccess: () => refreshQueries(queryClient, libraryKeys.all, taskKeys.all)
+  })
+}
+
+export function useCancelUpgrade() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => apiDelete<{ removed: boolean }>(`/api/library/upgrades/${id}`),
+    onSuccess: () => refreshQueries(queryClient, libraryKeys.all)
+  })
+}
+
+export function useClearFinishedUpgrades() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiDelete<{ cleared: boolean }>('/api/library/upgrades'),
+    onSuccess: () => refreshQueries(queryClient, libraryKeys.all)
+  })
 }

@@ -1,6 +1,6 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { apiGet, apiPost } from '@/api/client'
+import { apiDelete, apiGet, apiPost } from '@/api/client'
 import { movieStateKeys } from '@/api/movie-states'
 import { refreshQueries } from '@/api/query-refresh'
 import { panKeys, type PanAccountStatus } from '@/api/pan'
@@ -45,7 +45,41 @@ export type OfflineActivity = { source?: LibrarySource; tasks: OfflineSubmission
 
 export const offlineKeys = {
   all: ['offline'] as const,
-  activity: ['offline', 'activity'] as const
+  activity: ['offline', 'activity'] as const,
+  blacklist: ['offline', 'blacklist'] as const
+}
+
+export type BlacklistedMagnet = {
+  hash: string
+  code?: string
+  reason?: string
+  created_at: string
+}
+
+export function useOfflineBlacklist() {
+  return useQuery({
+    queryKey: offlineKeys.blacklist,
+    queryFn: ({ signal }) =>
+      apiGet<BlacklistedMagnet[]>('/api/offline/blacklist', undefined, signal),
+    staleTime: 10_000
+  })
+}
+
+export function useRemoveOfflineBlacklist() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (hash: string) =>
+      apiDelete<{ removed: boolean }>(`/api/offline/blacklist/${encodeURIComponent(hash)}`),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: offlineKeys.blacklist })
+  })
+}
+
+export function useClearOfflineBlacklist() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiDelete<{ cleared: boolean }>('/api/offline/blacklist'),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: offlineKeys.blacklist })
+  })
 }
 
 const activityOptions = queryOptions({

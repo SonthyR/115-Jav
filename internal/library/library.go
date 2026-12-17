@@ -86,6 +86,9 @@ type Service struct {
 	scanLock     syncx.ContextLock
 	aliases      *actoralias.Index
 	facets       facetsCache
+	subExporter  SubtitleExporter
+	subBatch     subtitleBatchManager
+	upgrades     upgradeTracker
 }
 
 type Options struct {
@@ -188,7 +191,11 @@ func (s *Service) Scan(ctx context.Context, job tasks.Job) error {
 			return s.scanLocal(ctx, job.ID, payload)
 		})
 	}
-	return s.scanner.Run(ctx, job)
+	if err := s.scanner.Run(ctx, job); err != nil {
+		return err
+	}
+	s.ReconcileUpgrades(ctx, payload.Code)
+	return nil
 }
 
 func (s *Service) Finished(_ context.Context, _ *ent.Tx, job tasks.Job, _ error) (tasks.Change, error) {
@@ -268,6 +275,11 @@ type MovieFilter struct {
 	// Problem keeps movies needing attention: "failed" scrapes, "nocover"
 	// movies without artwork, or "versions" with more than one video.
 	Problem string
+	// Subtitle narrows by subtitle presence: "external" (attached external subtitle),
+	// "has" (either hardcoded Chinese mark or external subtitle), or "missing" (neither).
+	Subtitle string
+	// MinRating keeps movies with rating >= MinRating.
+	MinRating float64
 }
 
 // chineseMarks are the name fragments that mark Chinese subtitles, as
@@ -294,7 +306,26 @@ func (s *Service) SearchMovies(ctx context.Context, filter MovieFilter) (Page, e
 		for i, mark := range chineseMarks {
 			marks[i] = file.NameContainsFold(mark)
 		}
-		where = append(where, movie.HasFilesWith(scope, file.Or(marks...)))
+		where = append(where, movie.Or(movie.HasFilesWith(scope, file.Or(marks...)), movie.HasSubtitles()))
+	}
+	switch filter.Subtitle {
+	case "external":
+		where = append(where, movie.HasSubtitles())
+	case "has":
+		marks := make([]predicate.File, len(chineseMarks))
+		for i, mark := range chineseMarks {
+			marks[i] = file.NameContainsFold(mark)
+		}
+		where = append(where, movie.Or(movie.HasFilesWith(scope, file.Or(marks...)), movie.HasSubtitles()))
+	case "missing":
+		marks := make([]predicate.File, len(chineseMarks))
+		for i, mark := range chineseMarks {
+			marks[i] = file.NameContainsFold(mark)
+		}
+		where = append(where, movie.Not(movie.HasFilesWith(scope, file.Or(marks...))), movie.Not(movie.HasSubtitles()))
+	}
+	if filter.MinRating > 0 {
+		where = append(where, movie.RatingGTE(filter.MinRating))
 	}
 	people := s.aliases.People(ctx)
 	if filter.Actor != "" {

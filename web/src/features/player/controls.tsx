@@ -1,10 +1,11 @@
 import {
+  BookmarkPlusIcon,
+  FastForwardIcon,
   MaximizeIcon,
   MinimizeIcon,
   PauseIcon,
   PlayIcon,
-  RotateCcwIcon,
-  RotateCwIcon,
+  RewindIcon,
   SkipForwardIcon,
   Volume1Icon,
   Volume2Icon,
@@ -13,6 +14,7 @@ import {
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import type { PlayerBookmark } from '@/stores/player-bookmarks'
 import { cn } from 'cn'
 import { formatTime } from './player'
 import { controlButton } from './toolbar'
@@ -92,13 +94,16 @@ export function togglePlay(video: HTMLVideoElement | null) {
   else video.pause()
 }
 
-// The bottom bar holds every control in one row under the timeline.
+// Floating Liquid Glass cinema dock: sleek timeline row with timestamps on both
+// ends, and balanced minimalist transport + utility icons below.
 export function ControlBar({
   api,
   state,
   resumeAt,
+  bookmarks = [],
   fullscreen,
   onNext,
+  onAddBookmark,
   onFullscreen,
   menus
 }: {
@@ -106,67 +111,93 @@ export function ControlBar({
   state: VideoState
   // The saved position this file was resumed from, marked on the timeline.
   resumeAt?: number
+  bookmarks?: PlayerBookmark[]
   fullscreen: boolean
   onNext?: () => void
+  onAddBookmark?: () => void
   onFullscreen: () => void
   menus: ReactNode
 }) {
+  const [previewTime, setPreviewTime] = useState<number>()
+  const shownTime = previewTime ?? state.time
+
   return (
-    <div className="space-y-1 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 sm:pb-3">
-      <Timeline api={api} state={state} resumeAt={resumeAt} />
-      <div className="flex items-center gap-0.5 text-white sm:gap-1">
-        <Button
-          variant="ghost"
-          className={cn(
-            controlButton,
-            'size-10 bg-white px-0 text-black hover:bg-white/90 hover:text-black sm:size-11'
-          )}
-          aria-label={state.paused ? '播放' : '暂停'}
-          title={state.paused ? '播放 (空格)' : '暂停 (空格)'}
-          onClick={api.togglePlay}
-        >
-          {state.paused ? (
-            <PlayIcon className="size-6 fill-current" />
-          ) : (
-            <PauseIcon className="size-6 fill-current" />
-          )}
-        </Button>
-        <Button
-          variant="ghost"
-          className={cn(controlButton, 'hidden sm:inline-flex')}
-          aria-label="后退 10 秒"
-          title="后退 10 秒 (←)"
-          onClick={() => api.seekBy(-10)}
-        >
-          <RotateCcwIcon />
-        </Button>
-        <Button
-          variant="ghost"
-          className={cn(controlButton, 'hidden sm:inline-flex')}
-          aria-label="前进 10 秒"
-          title="前进 10 秒 (→)"
-          onClick={() => api.seekBy(10)}
-        >
-          <RotateCwIcon />
-        </Button>
-        {onNext ? (
+    <div className="mx-auto w-[min(92vw,720px)] rounded-[20px] border border-white/18 bg-black/38 px-4 py-2.5 text-white shadow-[0_16px_48px_rgba(0,0,0,0.48)] backdrop-blur-2xl sm:px-5 sm:py-3">
+      <div className="flex items-center gap-3">
+        <span className="w-12 shrink-0 font-mono text-[11px] text-white/75 tabular-nums">
+          {formatTime(shownTime)}
+        </span>
+        <Timeline
+          api={api}
+          state={state}
+          resumeAt={resumeAt}
+          bookmarks={bookmarks}
+          onPreviewChange={setPreviewTime}
+        />
+        <span className="w-12 shrink-0 text-right font-mono text-[11px] text-white/75 tabular-nums">
+          {formatTime(state.duration)}
+        </span>
+      </div>
+
+      <div className="mt-1.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
           <Button
             variant="ghost"
             className={controlButton}
-            aria-label="下一部"
-            title="下一部 (N)"
-            onClick={onNext}
+            aria-label="后退 10 秒"
+            title="后退 10 秒 (←)"
+            onClick={() => api.seekBy(-10)}
           >
-            <SkipForwardIcon className="fill-current" />
+            <RewindIcon className="size-4 fill-current" />
           </Button>
-        ) : null}
-        <Volume api={api} state={state} />
-        <span className="ml-1 shrink-0 font-mono text-[11px] text-white/90 tabular-nums sm:ml-2 sm:text-xs">
-          {formatTime(state.time)}
-          <span className="hidden text-white/50 sm:inline"> / {formatTime(state.duration)}</span>
-        </span>
-        <div className="ml-auto flex items-center gap-0.5 sm:gap-1">
+          <Button
+            variant="ghost"
+            className={cn(controlButton, 'h-9 min-w-9 hover:scale-105')}
+            aria-label={state.paused ? '播放' : '暂停'}
+            title={state.paused ? '播放 (空格)' : '暂停 (空格)'}
+            onClick={api.togglePlay}
+          >
+            {state.paused ? (
+              <PlayIcon className="size-5 translate-x-0.5 fill-current" />
+            ) : (
+              <PauseIcon className="size-5 fill-current" />
+            )}
+          </Button>
+          <Button
+            variant="ghost"
+            className={controlButton}
+            aria-label="前进 10 秒"
+            title="前进 10 秒 (→)"
+            onClick={() => api.seekBy(10)}
+          >
+            <FastForwardIcon className="size-4 fill-current" />
+          </Button>
+          {onNext ? (
+            <Button
+              variant="ghost"
+              className={controlButton}
+              aria-label="下一部"
+              title="下一部 (N)"
+              onClick={onNext}
+            >
+              <SkipForwardIcon className="size-4 fill-current" />
+            </Button>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-0.5 sm:gap-1">
+          {onAddBookmark ? (
+            <Button
+              variant="ghost"
+              className={controlButton}
+              title="标记高能时刻 (B)"
+              onClick={onAddBookmark}
+            >
+              <BookmarkPlusIcon className="size-[18px]" />
+            </Button>
+          ) : null}
           {menus}
+          <Volume api={api} state={state} />
           <Button
             variant="ghost"
             className={controlButton}
@@ -174,7 +205,11 @@ export function ControlBar({
             title={fullscreen ? '退出全屏 (F)' : '全屏 (F)'}
             onClick={onFullscreen}
           >
-            {fullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
+            {fullscreen ? (
+              <MinimizeIcon className="size-[18px]" />
+            ) : (
+              <MaximizeIcon className="size-[18px]" />
+            )}
           </Button>
         </div>
       </div>
@@ -187,11 +222,15 @@ export function ControlBar({
 function Timeline({
   api,
   state,
-  resumeAt
+  resumeAt,
+  bookmarks,
+  onPreviewChange
 }: {
   api: VideoApi
   state: VideoState
   resumeAt?: number
+  bookmarks: PlayerBookmark[]
+  onPreviewChange?: (time?: number) => void
 }) {
   const bar = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<number>()
@@ -216,61 +255,101 @@ function Timeline({
       aria-valuemax={Math.round(duration)}
       aria-valuenow={Math.round(shown)}
       aria-valuetext={formatTime(shown)}
-      className="group/timeline relative flex h-6 cursor-pointer touch-none items-center"
+      className="group/timeline relative flex h-5 flex-1 cursor-pointer touch-none items-center"
       onPointerMove={event => {
         if (event.pointerType === 'mouse') setHover(at(event.clientX))
-        if (drag !== undefined) setDrag(at(event.clientX))
+        if (drag !== undefined) {
+          const next = at(event.clientX)
+          setDrag(next)
+          onPreviewChange?.(next)
+        }
       }}
       onPointerLeave={() => setHover(undefined)}
       onPointerDown={event => {
         if (!duration) return
         event.currentTarget.setPointerCapture(event.pointerId)
-        setDrag(at(event.clientX))
+        const next = at(event.clientX)
+        setDrag(next)
+        onPreviewChange?.(next)
       }}
       onPointerUp={event => {
         if (drag === undefined) return
         const target = at(event.clientX)
         setDrag(undefined)
+        onPreviewChange?.(undefined)
         api.seekTo(target)
       }}
-      onPointerCancel={() => setDrag(undefined)}
+      onPointerCancel={() => {
+        setDrag(undefined)
+        onPreviewChange?.(undefined)
+      }}
     >
       <div
         className={cn(
-          'relative h-1 w-full overflow-hidden rounded-full bg-white/25 transition-[height] group-hover/timeline:h-1.5',
-          drag !== undefined && 'h-1.5'
+          'relative h-[3px] w-full overflow-hidden rounded-full bg-white/25 transition-[height] group-hover/timeline:h-[5px]',
+          drag !== undefined && 'h-[5px]'
         )}
       >
         <div
-          className="absolute inset-y-0 left-0 bg-white/40"
+          className="absolute inset-y-0 left-0 bg-white/35"
           style={{ width: percent(state.buffered) }}
         />
-        <div className="absolute inset-y-0 left-0 bg-gold" style={{ width: percent(shown) }} />
+        <div
+          className="absolute inset-y-0 left-0 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.6)]"
+          style={{ width: percent(shown) }}
+        />
       </div>
+
       {resumeAt && duration ? (
         <span
           title={`上次看到 ${formatTime(resumeAt)}`}
-          className="pointer-events-none absolute top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-300"
+          className="pointer-events-none absolute top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-300/90"
           style={{ left: percent(resumeAt) }}
         />
       ) : null}
+
+      {duration > 0
+        ? bookmarks.map(bm => (
+            <span
+              key={bm.id}
+              title={`${bm.label} (${formatTime(bm.time)})`}
+              className="pointer-events-none absolute top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/75 ring-1 ring-black/40"
+              style={{ left: percent(bm.time) }}
+            />
+          ))
+        : null}
+
       <span
         className={cn(
-          'pointer-events-none absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-gold shadow transition-transform',
+          'pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_0_10px_rgba(255,255,255,0.75)] transition-transform',
           drag === undefined && 'scale-0 group-hover/timeline:scale-100'
         )}
         style={{ left: percent(shown) }}
       />
-      {drag !== undefined || hover !== undefined ? (
-        <span
-          className="pointer-events-none absolute bottom-full mb-1.5 -translate-x-1/2 rounded-md bg-black/80 px-2 py-0.5 text-xs text-white tabular-nums"
-          style={{
-            left: `clamp(1.5rem, ${percent(drag ?? hover ?? 0)}, calc(100% - 1.5rem))`
-          }}
-        >
-          {formatTime(drag ?? hover ?? 0)}
-        </span>
-      ) : null}
+      {drag !== undefined || hover !== undefined
+        ? (() => {
+            const previewAt = drag ?? hover ?? 0
+            const nearBookmark =
+              duration > 0
+                ? bookmarks.find(
+                    bm => Math.abs(bm.time - previewAt) <= Math.max(8, duration * 0.012)
+                  )
+                : undefined
+            return (
+              <span
+                className="pointer-events-none absolute bottom-full mb-2.5 flex max-w-52 -translate-x-1/2 items-center gap-1.5 truncate rounded-full border border-white/15 bg-black/78 px-2.5 py-0.5 font-mono text-[11px] text-white tabular-nums backdrop-blur-md"
+                style={{
+                  left: `clamp(2.5rem, ${percent(previewAt)}, calc(100% - 2.5rem))`
+                }}
+              >
+                {nearBookmark ? (
+                  <span className="truncate font-sans text-amber-300">{nearBookmark.label}</span>
+                ) : null}
+                <span>{formatTime(previewAt)}</span>
+              </span>
+            )
+          })()
+        : null}
     </div>
   )
 }
@@ -287,7 +366,7 @@ function Volume({ api, state }: { api: VideoApi; state: VideoState }) {
         title="静音 (M)"
         onClick={api.toggleMute}
       >
-        <Icon />
+        <Icon className="size-[18px]" />
       </Button>
       {/* Phones change volume with their own buttons. */}
       <input
@@ -297,7 +376,7 @@ function Volume({ api, state }: { api: VideoApi; state: VideoState }) {
         step={0.05}
         value={level}
         aria-label="音量"
-        className="hidden h-1 w-0 cursor-pointer accent-gold opacity-0 transition-all group-hover/volume:w-20 group-hover/volume:opacity-100 focus-visible:w-20 focus-visible:opacity-100 [@media(hover:hover)]:block"
+        className="hidden h-1 w-0 cursor-pointer accent-white opacity-0 transition-all group-hover/volume:mr-1 group-hover/volume:w-18 group-hover/volume:opacity-100 focus-visible:mr-1 focus-visible:w-18 focus-visible:opacity-100 [@media(hover:hover)]:block"
         onChange={event => api.setVolume(Number(event.target.value))}
       />
     </div>

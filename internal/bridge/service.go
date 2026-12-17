@@ -16,6 +16,7 @@ import (
 	"github.com/ppxb/miyabi/internal/codeid"
 	"github.com/ppxb/miyabi/internal/database"
 	"github.com/ppxb/miyabi/internal/domain"
+	subtitlemeta "github.com/ppxb/miyabi/internal/domain/subtitle"
 	"github.com/ppxb/miyabi/internal/drive"
 	"github.com/ppxb/miyabi/internal/ent"
 	"github.com/ppxb/miyabi/internal/ent/actor"
@@ -34,22 +35,33 @@ import (
 const (
 	configSetting    = "bridge.config"
 	ignoredSetting   = "bridge.ignored"
-	ScriptVersion    = "1.8.0"
+	ScriptVersion    = "1.11.5"
 	maxBatchItems    = 200
 	maxSubSearchKeep = 32
 )
 
 type Config struct {
-	Enabled   bool   `json:"enabled"`
-	Token     string `json:"token"`
-	ServerURL string `json:"server_url"`
+	Enabled      bool   `json:"enabled"`
+	Token        string `json:"token"`
+	ServerURL    string `json:"server_url"`
+	MagnetPrefer string `json:"magnet_prefer,omitempty"`
 }
 
 type Status struct {
 	Enabled      bool   `json:"enabled"`
 	Token        string `json:"token"`
 	ServerURL    string `json:"server_url"`
+	MagnetPrefer string `json:"magnet_prefer"`
 	IgnoredCount int    `json:"ignored_count"`
+}
+
+func normalizeMagnetPrefer(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "uncensored", "restored":
+		return strings.TrimSpace(raw)
+	default:
+		return "hd_sub"
+	}
 }
 
 type LookupItem struct {
@@ -63,6 +75,11 @@ type MovieState struct {
 	State              string  `json:"state"` // library, processing, saving, none
 	LibraryID          int     `json:"library_id,omitempty"`
 	Chinese            bool    `json:"chinese,omitempty"`
+	Uncensored         bool    `json:"uncensored,omitempty"`
+	Is4K               bool    `json:"is_4k,omitempty"`
+	SizeBytes          int64   `json:"size_bytes,omitempty"`
+	FileCount          int     `json:"file_count,omitempty"`
+	Upgrading          bool    `json:"upgrading,omitempty"`
 	Played             bool    `json:"played,omitempty"`
 	Progress           float64 `json:"progress,omitempty"`
 	OfflineID          int     `json:"offline_id,omitempty"`
@@ -99,16 +116,24 @@ type SubtitleSearchResponse struct {
 
 // Service powers the browser userscript bridge, reusing existing settings and library data.
 type Service struct {
-	db      *ent.Client
-	drive   *drive.Drive
-	finder  *subtitle.Finder
-	mu      sync.RWMutex
-	cfg     Config
-	ignored map[string]bool
+	db             *ent.Client
+	drive          *drive.Drive
+	finder         *subtitle.Finder
+	upgradeChecker func(context.Context, string) bool
+	mu             sync.RWMutex
+	cfg            Config
+	ignored        map[string]bool
 
-	subMu      sync.Mutex
-	subCache   map[string][]subtitle.Candidate
-	subOrder   []string
+	subMu    sync.Mutex
+	subCache map[string][]subtitle.Candidate
+	subOrder []string
+}
+
+// SetUpgradeChecker injects a fast check for whether a movie code has an active upgrade ticket.
+func (s *Service) SetUpgradeChecker(fn func(context.Context, string) bool) {
+	s.mu.Lock()
+	s.upgradeChecker = fn
+	s.mu.Unlock()
 }
 
 func New(ctx context.Context, db *ent.Client, d *drive.Drive, finder *subtitle.Finder) (*Service, error) {
@@ -137,6 +162,7 @@ func New(ctx context.Context, db *ent.Client, d *drive.Drive, finder *subtitle.F
 		}
 	}
 	svc.cfg = cfg
+	svc.cfg.MagnetPrefer = normalizeMagnetPrefer(svc.cfg.MagnetPrefer)
 
 	list, _, err := database.LoadSetting[[]string](ctx, db, ignoredSetting)
 	if err != nil {
@@ -165,6 +191,7 @@ func (s *Service) Status() Status {
 		Enabled:      s.cfg.Enabled,
 		Token:        s.cfg.Token,
 		ServerURL:    s.cfg.ServerURL,
+		MagnetPrefer: normalizeMagnetPrefer(s.cfg.MagnetPrefer),
 		IgnoredCount: len(s.ignored),
 	}
 }
@@ -180,7 +207,7 @@ func (s *Service) VerifyToken(candidate string) bool {
 	return subtle.ConstantTimeCompare([]byte(expected), []byte(candidate)) == 1
 }
 
-func (s *Service) UpdateConfig(ctx context.Context, enabled *bool, serverURL *string) (Status, error) {
+func (s *Service) UpdateConfig(ctx context.Context, enabled *bool, serverURL *string, magnetPrefer *string) (Status, error) {
 	s.mu.Lock()
 	next := s.cfg
 	if enabled != nil {
@@ -197,6 +224,9 @@ func (s *Service) UpdateConfig(ctx context.Context, enabled *bool, serverURL *st
 		}
 		next.ServerURL = trimmed
 	}
+	if magnetPrefer != nil {
+		next.MagnetPrefer = normalizeMagnetPrefer(*magnetPrefer)
+	}
 	if err := database.SaveSetting(ctx, s.db, configSetting, next); err != nil {
 		s.mu.Unlock()
 		return Status{}, fmt.Errorf("save bridge config: %w", err)
@@ -208,6 +238,7 @@ func (s *Service) UpdateConfig(ctx context.Context, enabled *bool, serverURL *st
 		Enabled:      next.Enabled,
 		Token:        next.Token,
 		ServerURL:    next.ServerURL,
+		MagnetPrefer: normalizeMagnetPrefer(next.MagnetPrefer),
 		IgnoredCount: count,
 	}, nil
 }
@@ -231,6 +262,7 @@ func (s *Service) RotateToken(ctx context.Context) (Status, error) {
 		Enabled:      next.Enabled,
 		Token:        next.Token,
 		ServerURL:    next.ServerURL,
+		MagnetPrefer: normalizeMagnetPrefer(next.MagnetPrefer),
 		IgnoredCount: count,
 	}, nil
 }
@@ -342,7 +374,7 @@ func (s *Service) LookupStates(ctx context.Context, items []LookupItem) ([]Movie
 		movies, err := s.db.Movie.Query().
 			Where(movie.Or(matchPreds...), movie.HasFilesWith(filePred)).
 			WithFiles(func(q *ent.FileQuery) {
-				q.Where(filePred).Select(file.FieldMovieID, file.FieldName)
+				q.Where(filePred).Select(file.FieldMovieID, file.FieldName, file.FieldSize)
 			}).
 			WithSubtitles(func(q *ent.SubtitleQuery) {
 				q.Where(entsubtitle.StoragePathNEQ("")).Select(entsubtitle.FieldMovieID, entsubtitle.FieldLanguage)
@@ -376,6 +408,17 @@ func (s *Service) LookupStates(ctx context.Context, items []LookupItem) ([]Movie
 			results[i].State = "library"
 			results[i].LibraryID = matched.ID
 			results[i].Chinese = hasChineseSubtitle(matched)
+			sizeBytes, fileCount, uncensored, is4K := summarizeBridgeFiles(matched.Edges.Files)
+			results[i].SizeBytes = sizeBytes
+			results[i].FileCount = fileCount
+			results[i].Uncensored = uncensored
+			results[i].Is4K = is4K
+			s.mu.RLock()
+			checkUpgrade := s.upgradeChecker
+			s.mu.RUnlock()
+			if checkUpgrade != nil {
+				results[i].Upgrading = checkUpgrade(ctx, matched.Code)
+			}
 			if prog := matched.Edges.Progress; prog != nil {
 				results[i].Played = prog.Played
 				if prog.Duration > 0 && prog.Position > 0 && !prog.Played {
@@ -687,4 +730,28 @@ func hasChineseSubtitle(m *ent.Movie) bool {
 		}
 	}
 	return false
+}
+
+func summarizeBridgeFiles(files []*ent.File) (sizeBytes int64, fileCount int, uncensored bool, is4K bool) {
+	var videos []*ent.File
+	for _, f := range files {
+		if !domain.IsSTRM(f.Name) {
+			videos = append(videos, f)
+		}
+	}
+	if len(videos) == 0 {
+		videos = files
+	}
+	fileCount = len(videos)
+	for _, f := range videos {
+		sizeBytes += f.Size
+		if subtitlemeta.IsUncensored(f.Name) {
+			uncensored = true
+		}
+		lower := strings.ToLower(f.Name)
+		if strings.Contains(lower, "4k") || strings.Contains(lower, "2160p") {
+			is4K = true
+		}
+	}
+	return sizeBytes, fileCount, uncensored, is4K
 }
