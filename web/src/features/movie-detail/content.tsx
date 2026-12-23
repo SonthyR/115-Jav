@@ -95,6 +95,7 @@ function LibraryCatalogueExtras({
     <>
       <MovieMagnets
         movieID={movieId}
+        code={detail.data?.code}
         libraryMovieId={libraryMovieId}
         query={magnets}
         showSubscription={false}
@@ -149,7 +150,12 @@ function IdentifiedMovieDetail({ movieId }: { movieId: string }) {
       ) : null}
       <MovieHero movie={detail.data} />
       <MoviePreviews images={detail.data.preview_images} />
-      <MovieMagnets movieID={movieId} query={magnets} showSubscription={false} />
+      <MovieMagnets
+        movieID={movieId}
+        code={detail.data.code}
+        query={magnets}
+        showSubscription={false}
+      />
       <MovieRecommendations title="TA（们）还出演过" movies={detail.data.actor_movies} />
       <MovieRecommendations title="你可能也喜欢" movies={detail.data.related_movies} />
     </div>

@@ -121,6 +121,14 @@ func (s *Service) UpdateConfig(ctx context.Context, cfg Config) error {
 	if cfg.PublicURL == "" {
 		cfg.PublicURL = s.defaultPublicURL
 	}
+	if cfg.ClientViews == nil {
+		cfg.ClientViews = s.cfg.ClientViews
+	} else {
+		cfg.ClientViews = NormalizeClientViews(cfg.ClientViews)
+	}
+	if cfg.LTXTitleBadge == nil {
+		cfg.LTXTitleBadge = s.cfg.LTXTitleBadge
+	}
 	oldPublicURL := s.cfg.PublicURL
 	oldLocalDir := s.cfg.LocalDir
 	token := s.exportMgr.Config().STRMToken
@@ -161,6 +169,37 @@ func (s *Service) UpdateConfig(ctx context.Context, cfg Config) error {
 		}
 	}
 	return s.RetryPending(ctx)
+}
+
+// UpdateClientViews saves the optional top-level libraries exposed by the
+// built-in Emby server without requiring or touching external Emby settings.
+func (s *Service) UpdateClientViews(ctx context.Context, views []string) ([]string, error) {
+	updated, _, err := s.UpdateClientDisplay(ctx, views, nil)
+	return updated, err
+}
+
+// UpdateClientDisplay updates the built-in Emby client view list and/or LTX
+// title badge toggle without requiring or touching external Emby settings.
+func (s *Service) UpdateClientDisplay(ctx context.Context, views []string, ltxTitleBadge *bool) ([]string, bool, error) {
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
+	s.mu.Lock()
+	next := s.cfg
+	s.mu.Unlock()
+	if views != nil {
+		next.ClientViews = NormalizeClientViews(views)
+	}
+	if ltxTitleBadge != nil {
+		v := *ltxTitleBadge
+		next.LTXTitleBadge = &v
+	}
+	if err := database.SaveSetting(ctx, s.db, SettingKey, next); err != nil {
+		return nil, false, fmt.Errorf("save emby client settings: %w", err)
+	}
+	s.mu.Lock()
+	s.cfg = next
+	s.mu.Unlock()
+	return next.EffectiveClientViews(), next.IsLTXTitleBadge(), nil
 }
 
 // StartStartupSTRMRewrite uses the shared manager's current configuration.

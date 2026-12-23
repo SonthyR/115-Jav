@@ -247,41 +247,57 @@ func bridgeActorHandler(mgr BridgeManager) gin.HandlerFunc {
 	}
 }
 
-func bridgeOfflineAddHandler(mgr OfflineManager) gin.HandlerFunc {
+type ltxHintMarker interface {
+	MarkPendingLTX(context.Context, string)
+}
+
+func bridgeOfflineAddHandler(mgr OfflineManager, catalogueMgr CatalogueManager, orgMgr OrganizeManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		input, ok := bindJSON[struct {
 			JavDBID string `json:"javdb_id" binding:"max=64"`
 			Code    string `json:"code" binding:"max=64"`
 			Hash    string `json:"hash" binding:"omitempty,len=40,hexadecimal"`
 			URL     string `json:"url" binding:"omitempty,max=4096"`
+			LTX     bool   `json:"ltx"`
 		}](c)
 		if !ok {
 			return
 		}
+		if input.LTX && strings.TrimSpace(input.Code) != "" {
+			if marker, ok := orgMgr.(ltxHintMarker); ok {
+				marker.MarkPendingLTX(c.Request.Context(), input.Code)
+			}
+		}
+		javdbID := strings.TrimSpace(input.JavDBID)
+		if javdbID == "" && strings.TrimSpace(input.Code) != "" && catalogueMgr != nil {
+			if resolved, err := catalogueMgr.ResolveMovieID(c.Request.Context(), strings.TrimSpace(input.Code)); err == nil && resolved != "" {
+				javdbID = resolved
+			}
+		}
 		if strings.TrimSpace(input.URL) != "" {
 			if directURL, ok := mgr.(directURLOfflineAdder); ok {
-				sub, err := directURL.AddDirectURL(c.Request.Context(), input.JavDBID, input.Code, input.URL)
+				sub, err := directURL.AddDirectURL(c.Request.Context(), javdbID, input.Code, input.URL)
 				accepted(c, sub, err)
 				return
 			}
 		}
 		if input.Hash != "" {
 			if direct, ok := mgr.(directOfflineAdder); ok {
-				sub, err := direct.AddDirect(c.Request.Context(), input.JavDBID, input.Code, input.Hash)
+				sub, err := direct.AddDirect(c.Request.Context(), javdbID, input.Code, input.Hash)
 				accepted(c, sub, err)
 				return
 			}
 		}
-		if input.JavDBID == "" {
-			c.Error(domain.E(domain.KindInvalid, "缺少 JavDB 影片编号", nil))
+		if javdbID == "" {
+			c.Error(domain.E(domain.KindInvalid, "缺少 JavDB 影片编号或磁力链接", nil))
 			return
 		}
-		sub, err := mgr.Add(c.Request.Context(), input.JavDBID, input.Hash)
+		sub, err := mgr.Add(c.Request.Context(), javdbID, input.Hash)
 		accepted(c, sub, err)
 	}
 }
 
-func bridgeUpgradeHandler(library LibraryManager, offlineMgr OfflineManager) gin.HandlerFunc {
+func bridgeUpgradeHandler(library LibraryManager, offlineMgr OfflineManager, bridgeMgr BridgeManager, orgMgr OrganizeManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		upgrader, ok := library.(libraryUpgrader)
 		if !ok {
@@ -294,6 +310,7 @@ func bridgeUpgradeHandler(library LibraryManager, offlineMgr OfflineManager) gin
 			Hash    string `json:"hash" binding:"omitempty,len=40,hexadecimal"`
 			URL     string `json:"url" binding:"omitempty,max=4096"`
 			Note    string `json:"note" binding:"omitempty,max=120"`
+			LTX     bool   `json:"ltx"`
 		}](c)
 		if !ok {
 			return
@@ -307,11 +324,20 @@ func bridgeUpgradeHandler(library LibraryManager, offlineMgr OfflineManager) gin
 			c.Error(err)
 			return
 		}
+		if input.LTX || strings.Contains(strings.ToUpper(note), "LTX") {
+			if marker, ok := orgMgr.(ltxHintMarker); ok {
+				marker.MarkPendingLTX(c.Request.Context(), ticket.Code)
+			}
+		}
 		javdbID := strings.TrimSpace(input.JavDBID)
 		if javdbID == "" {
 			javdbID = ticket.JavDBID
 		}
-		sub, err := submitUpgradeOffline(c.Request.Context(), offlineMgr, javdbID, ticket.Code, input.Hash, input.URL)
+		prefer := "hd_sub"
+		if bridgeMgr != nil {
+			prefer = bridgeMgr.Status().MagnetPrefer
+		}
+		sub, err := submitUpgradeOffline(c.Request.Context(), offlineMgr, javdbID, ticket, input.Hash, input.URL, prefer)
 		if err != nil {
 			_ = upgrader.CancelUpgrade(c.Request.Context(), ticket.ID)
 			c.Error(err)

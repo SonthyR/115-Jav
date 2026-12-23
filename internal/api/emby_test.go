@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -154,10 +155,10 @@ func TestEmbyTestEndpointConfiguration(t *testing.T) {
 			if response.Code != tc.status {
 				t.Fatalf("status=%d, want %d: %s", response.Code, tc.status, response.Body)
 			}
-			if stub.configCalls != tc.reads || stub.testCalls != tc.probes || stub.tested != tc.want {
+			if stub.configCalls != tc.reads || stub.testCalls != tc.probes || !reflect.DeepEqual(stub.tested, tc.want) {
 				t.Fatalf("reads=%d probes=%d tested=%+v", stub.configCalls, stub.testCalls, stub.tested)
 			}
-			if stub.cfg != saved {
+			if !reflect.DeepEqual(stub.cfg, saved) {
 				t.Fatal("test request changed saved configuration")
 			}
 			if tc.status == http.StatusOK {

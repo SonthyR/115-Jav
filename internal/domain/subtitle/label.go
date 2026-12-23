@@ -27,8 +27,8 @@ const (
 )
 
 var (
-	// U and UC suffixes mark uncensored releases, as in SSIS-589-UC.mp4.
-	uncensoredPattern = regexp.MustCompile(`(?i)(uncensored|无码|無碼|破解|流出|mosaic|步兵|[-_]uc?(?:[-_. ]|$))`)
+	// U, UC and LTX suffixes mark uncensored/decensored releases, as in SSIS-589-UC.mp4 or SSIS-589-U-LTX.mp4.
+	uncensoredPattern = regexp.MustCompile(`(?i)(uncensored|无码|無碼|破解|流出|mosaic|步兵|jasna|[-_. ]ltx(?:2(?:\.\d)?)?(?:[-_. ]|$)|[-_]uc?(?:[-_. ]|$))`)
 	leakedPattern     = regexp.MustCompile(`(?i)(流出|leaked)`)
 	extendedPattern   = regexp.MustCompile(`(?i)(extended|加长|加長|完整版|完全版)`)
 	// C, UC and CH suffixes mark releases with burned-in Chinese subtitles.

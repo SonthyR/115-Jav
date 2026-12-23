@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ppxb/miyabi/internal/domain"
 	"github.com/ppxb/miyabi/internal/emby"
 )
 
@@ -18,7 +19,52 @@ type EmbyManager interface {
 func embyConfigHandler(manager EmbyManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cfg, err := manager.Config(c.Request.Context())
+		if err == nil {
+			if cfg.ClientViews == nil {
+				cfg.ClientViews = emby.DefaultClientViews()
+			}
+			if cfg.LTXTitleBadge == nil {
+				v := true
+				cfg.LTXTitleBadge = &v
+			}
+		}
 		respond(c, cfg, err)
+	}
+}
+
+type embyClientDisplayUpdater interface {
+	UpdateClientDisplay(context.Context, []string, *bool) ([]string, bool, error)
+}
+
+type embyClientViewUpdater interface {
+	UpdateClientViews(context.Context, []string) ([]string, error)
+}
+
+func embyClientViewsUpdateHandler(manager EmbyManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		input, ok := bindJSON[struct {
+			Views         []string `json:"views"`
+			LTXTitleBadge *bool    `json:"ltx_title_badge"`
+		}](c)
+		if !ok {
+			return
+		}
+		if updater, ok := manager.(embyClientDisplayUpdater); ok {
+			views, ltxBadge, err := updater.UpdateClientDisplay(c.Request.Context(), input.Views, input.LTXTitleBadge)
+			respond(c, gin.H{"views": views, "ltx_title_badge": ltxBadge}, err)
+			return
+		}
+		updater, ok := manager.(embyClientViewUpdater)
+		if !ok {
+			c.Error(domain.E(domain.KindNotFound, "不支持配置客户端分类", nil))
+			return
+		}
+		views := input.Views
+		if views == nil {
+			views = []string{}
+		}
+		updated, err := updater.UpdateClientViews(c.Request.Context(), views)
+		respond(c, gin.H{"views": updated, "ltx_title_badge": true}, err)
 	}
 }
 

@@ -1,23 +1,59 @@
 import { ScanSearchIcon } from 'lucide-react'
+import { toast } from 'sonner'
 
-import { sourceNames, useScrapingSources, useUpdateScrapingSources } from '@/api/metadata'
+import { describeApiError } from '@/api/client'
+import {
+  sourceNames,
+  useScrapingSources,
+  useSubtitleSettings,
+  useUpdateScrapingSources,
+  useUpdateSubtitleSettings
+} from '@/api/metadata'
 import { InlineError } from '@/components/error-state'
 import { Switch } from '@/components/ui/switch'
 import { SettingRow, SettingsSection } from './shared'
 
 const descriptions: Record<string, string> = {
-  fanza: '优先提供官方高清封面、预览图，并补充影片资料',
+  fanza: '优先提供官方高清封面、预览图，并补充影片资料（需日本代理节点）',
   fc2: 'FC2 商品资料、封面和预览图',
   heyzo: 'HEYZO 官方封面、公开预览原图及影片资料',
-  pacopacomama: 'Pacopacomama 官方封面、公开预览原图及影片资料'
+  pacopacomama: 'Pacopacomama 官方封面、公开预览原图及影片资料',
+  javbus: '覆盖有码与无码全厂牌，JavDB 不可用或账号受限时自动兜底刮削（不限日本 IP）'
 }
 
 export function ScrapingSection() {
   const query = useScrapingSources()
   const update = useUpdateScrapingSources()
+  const subQuery = useSubtitleSettings()
+  const updateSub = useUpdateSubtitleSettings()
   const sources = query.data ?? []
+  const autoFetch = subQuery.data?.auto_fetch ?? true
   return (
     <SettingsSection icon={<ScanSearchIcon className="size-4" />} title="影片刮削">
+      <div className="rounded-xl border border-border/70 bg-muted/20 p-4">
+        <SettingRow
+          title="新片入库自动静默补中字"
+          description="新影片（含 LTX 破解版）刮削或扫描入库且无中字时，后台自动从 SubtitleCat / JavBuzz / 迅雷匹配并挂载外挂中文字幕"
+          inline
+        >
+          <Switch
+            checked={autoFetch}
+            disabled={subQuery.isPending || updateSub.isPending}
+            onCheckedChange={enabled =>
+              updateSub.mutate(
+                { auto_fetch: enabled },
+                {
+                  onSuccess: () =>
+                    toast.success(
+                      enabled ? '已开启新片入库自动补中字' : '已关闭新片入库自动补中字'
+                    ),
+                  onError: err => toast.error(describeApiError(err))
+                }
+              )
+            }
+          />
+        </SettingRow>
+      </div>
       <p className="text-xs text-muted-foreground">
         以下来源补充图片及缺失资料。开启后对新刮削生效。注意需要开启代理。
       </p>

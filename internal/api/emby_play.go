@@ -10,6 +10,7 @@ import (
 
 	"github.com/ppxb/miyabi/internal/domain"
 	lib "github.com/ppxb/miyabi/internal/library"
+	"github.com/ppxb/miyabi/internal/magnet"
 	"github.com/ppxb/miyabi/internal/subtitle"
 )
 
@@ -84,7 +85,16 @@ func (s *embyServer) mediaSources(movie lib.Movie, info lib.PlayInfo) []embyMedi
 	sources := make([]embyMediaSource, 0, len(info.Files))
 	for _, file := range info.Files {
 		container := videoContainer(file.Name)
-		streams := []embyStream{{Type: "Video", Index: 0, IsDefault: true, DisplayTitle: strings.ToUpper(container)}}
+		isLTX := magnet.IsLTX(file.Name)
+		videoDisplay := strings.ToUpper(container)
+		sourceName := strings.TrimSuffix(file.Name, path.Ext(file.Name))
+		if isLTX {
+			videoDisplay = "LTX · " + videoDisplay
+			if !strings.HasPrefix(strings.ToUpper(sourceName), "LTX") {
+				sourceName = "LTX · " + sourceName
+			}
+		}
+		streams := []embyStream{{Type: "Video", Index: 0, IsDefault: true, DisplayTitle: videoDisplay}}
 		for i, track := range info.Subtitles {
 			format := strings.ToLower(track.Format)
 			if format != "ass" && format != "ssa" && format != "vtt" {
@@ -102,7 +112,7 @@ func (s *embyServer) mediaSources(movie lib.Movie, info lib.PlayInfo) []embyMedi
 		}
 		sources = append(sources, embyMediaSource{
 			Protocol: "File", Id: file.FileID, ItemId: strconv.Itoa(movie.ID), Path: file.Name, Type: "Default",
-			Container: container, Size: file.Size, Name: strings.TrimSuffix(file.Name, path.Ext(file.Name)),
+			Container: container, Size: file.Size, Name: sourceName,
 			RunTimeTicks:       int64(movie.Duration) * 60 * ticksPerSecond,
 			SupportsDirectPlay: true, SupportsDirectStream: true,
 			MediaStreams: streams, Formats: []string{}, RequiredHttpHeaders: map[string]string{},

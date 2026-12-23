@@ -23,6 +23,8 @@ const (
 	MagnetTag4K         = "4K"
 	MagnetTagUncensored = "无码"
 	MagnetTagCracked    = "破解"
+	MagnetTagLTX        = "LTX"
+	MagnetTagMismatch   = "疑似串番"
 )
 
 // Magnet source names as they appear in Magnet.Sources.

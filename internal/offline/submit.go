@@ -45,6 +45,19 @@ func (service *Service) submitURL(ctx context.Context, sess drive.Session, uri s
 	if remote.FileID == "" {
 		return pan.OfflineTask{}, domain.E(domain.KindConflict, "115 的历史任务未提供资源位置，请先在 115 客户端清理该任务记录", nil)
 	}
+	// Single-file ED2K tasks on 115 report file_id as the shared save directory itself
+	// (wp_path_id / inbox / library root) rather than a dedicated release child folder.
+	// Remove the stale task record (del_source_file=0 preserves files) and re-submit.
+	if remote.FileID == remote.DirectoryID || (inbox != "" && remote.FileID == inbox) || remote.FileID == source.Directory.ID {
+		if !service.savedIn(ctx, source.Directory.ID, remote.DirectoryID) {
+			return pan.OfflineTask{}, domain.E(domain.KindConflict, "该磁力的资源已在媒体目录之外，请先在 115 中移动资源", nil)
+		}
+		if err := sess.RemoveOffline(ctx, remote.Hash); err != nil {
+			return pan.OfflineTask{}, fmt.Errorf("remove stale 115 task history: %w", err)
+		}
+		infoHash, err = sess.AddOffline(ctx, uri, inbox)
+		return pan.OfflineTask{Hash: infoHash}, err
+	}
 	present, err := service.remoteHasVideo(ctx, sess, remote.FileID)
 	if err != nil {
 		return pan.OfflineTask{}, err

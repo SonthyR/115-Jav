@@ -56,10 +56,19 @@ export function LibraryMovieCard({
           <span className="pointer-events-none absolute top-2 left-2 z-20 max-w-[calc(100%-3.75rem)] truncate rounded-[4px] border border-white/20 bg-black/35 px-1.5 py-0.5 font-mono text-[10px] tracking-[0.03em] text-white/90 backdrop-blur-sm">
             {movie.code}
           </span>
-          {movie.chinese ? (
-            <span className="pointer-events-none absolute top-9 right-2 z-20 rounded-[3px] border border-white/20 bg-black/35 px-1.5 py-px font-mono text-[10px] tracking-[0.02em] text-white/90 backdrop-blur-sm">
-              中字
-            </span>
+          {movie.ltx || movie.chinese ? (
+            <div className="pointer-events-none absolute top-9 right-2 z-20 flex flex-col items-end gap-1">
+              {movie.ltx ? (
+                <span className="rounded-[3px] border border-violet-400/50 bg-violet-600/85 px-1.5 py-px font-mono text-[10px] font-semibold tracking-[0.02em] text-white backdrop-blur-sm">
+                  LTX
+                </span>
+              ) : null}
+              {movie.chinese ? (
+                <span className="rounded-[3px] border border-white/20 bg-black/35 px-1.5 py-px font-mono text-[10px] tracking-[0.02em] text-white/90 backdrop-blur-sm">
+                  中字
+                </span>
+              ) : null}
+            </div>
           ) : null}
           {lite ? null : <LibraryCardPlay movie={movie} />}
           <div

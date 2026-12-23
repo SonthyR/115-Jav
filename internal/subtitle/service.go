@@ -78,7 +78,7 @@ type download struct {
 // exportOnline fills the remaining kinds in two passes: first a language or
 // cut the movie lacks, then another format of one it has.
 func (s *Service) exportOnline(ctx context.Context, movieID int, target subtitlemeta.Target, exported map[subtitlemeta.Kind]bool) (int, error) {
-	candidates := s.finder.Search(ctx, target.Code, target.Uncensored)
+	candidates := s.finder.SearchWithContext(ctx, target.Code, target.Uncensored, target.DurationMinutes*60, target.Part)
 	downloads := make(map[string]download)
 	written := make(map[[sha256.Size]byte]bool)
 	for _, distinctLanguage := range []bool{true, false} {
@@ -95,6 +95,13 @@ func (s *Service) exportOnline(ctx context.Context, movieID int, target subtitle
 					continue
 				}
 				result.body, result.language, result.err = s.finder.Download(ctx, candidate)
+				if result.err == nil && target.DurationMinutes > 0 {
+					if decoded, err := DecodeToUTF8(result.body); err == nil {
+						if err := ValidateSubtitle(decoded, candidate.Format, target.DurationMinutes); err != nil {
+							result.err = err
+						}
+					}
+				}
 				downloads[candidate.URL] = result
 			}
 			if result.err != nil {
@@ -119,6 +126,147 @@ func (s *Service) exportOnline(ctx context.Context, movieID int, target subtitle
 		}
 	}
 	return len(written), nil
+}
+
+// RefreshOnline inspects a movie's existing online subtitles (never touching
+// local/embedded tracks) and safely replaces them when validated better tracks
+// are found from the current providers. When forceAll is false, movies whose
+// existing online tracks all pass ValidateSubtitle are skipped untouched.
+func (s *Service) RefreshOnline(ctx context.Context, movieID int, target subtitlemeta.Target, forceAll bool) (int, error) {
+	tracks, err := s.db.Subtitle.Query().Where(subtitle.MovieIDEQ(movieID)).Order(ent.Asc(subtitle.FieldID)).All(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list movie subtitles: %w", err)
+	}
+	var online []*ent.Subtitle
+	localKinds := make(map[subtitlemeta.Kind]bool)
+	hasValidJavBuzz := false
+	allOnlineValid := true
+
+	for _, track := range tracks {
+		if track.Source == "local" || track.SourceURL == "" {
+			if fileExists(track.StoragePath) {
+				localKinds[trackKind(track)] = true
+			}
+			continue
+		}
+		online = append(online, track)
+		valid := false
+		if fileExists(track.StoragePath) {
+			if raw, readErr := os.ReadFile(track.StoragePath); readErr == nil {
+				if decoded, decErr := DecodeToUTF8(raw); decErr == nil {
+					if ValidateSubtitle(decoded, track.Format, target.DurationMinutes) == nil {
+						valid = true
+					}
+				}
+			}
+		}
+		if !valid {
+			allOnlineValid = false
+		} else if track.Source == "JavBuzz" {
+			hasValidJavBuzz = true
+		}
+	}
+
+	if len(online) == 0 {
+		return 0, nil
+	}
+	if !forceAll && allOnlineValid {
+		return 0, nil
+	}
+	if forceAll && hasValidJavBuzz && allOnlineValid {
+		return 0, nil
+	}
+
+	candidates := s.finder.SearchWithContext(ctx, target.Code, target.Uncensored, target.DurationMinutes*60, target.Part)
+	if len(candidates) == 0 {
+		return 0, nil
+	}
+
+	type stagedTrack struct {
+		candidate Candidate
+		body      []byte
+		dest      string
+	}
+	staged := make([]stagedTrack, 0, MaxTracks)
+	planned := make(map[subtitlemeta.Kind]bool, len(localKinds))
+	for k := range localKinds {
+		planned[k] = true
+	}
+	downloads := make(map[string]download)
+	seenDigest := make(map[[sha256.Size]byte]bool)
+
+	for _, distinctLanguage := range []bool{true, false} {
+		for _, candidate := range candidates {
+			if len(planned) >= MaxTracks {
+				break
+			}
+			if candidate.Language != subtitlemeta.LangUnknown && !wanted(candidate.Kind(), planned, distinctLanguage) {
+				continue
+			}
+			result, fetched := downloads[candidate.URL]
+			if !fetched {
+				if len(downloads) >= maxDownloads {
+					continue
+				}
+				result.body, result.language, result.err = s.finder.Download(ctx, candidate)
+				if result.err == nil && target.DurationMinutes > 0 {
+					if decoded, decErr := DecodeToUTF8(result.body); decErr == nil {
+						if valErr := ValidateSubtitle(decoded, candidate.Format, target.DurationMinutes); valErr != nil {
+							result.err = valErr
+						}
+					}
+				}
+				downloads[candidate.URL] = result
+			}
+			if result.err != nil {
+				continue
+			}
+			candidate.Language = result.language
+			digest := sha256.Sum256(result.body)
+			if !wanted(candidate.Kind(), planned, distinctLanguage) || seenDigest[digest] {
+				continue
+			}
+			planned[candidate.Kind()] = true
+			seenDigest[digest] = true
+			staged = append(staged, stagedTrack{
+				candidate: candidate,
+				body:      result.body,
+				dest:      target.Path(candidate.Kind()),
+			})
+		}
+	}
+
+	// Never remove old online subtitles unless we have at least one validated replacement.
+	if len(staged) == 0 {
+		return 0, nil
+	}
+
+	newPaths := make(map[string]bool, len(staged))
+	for _, item := range staged {
+		if err := writeFile(item.dest, item.body); err != nil {
+			return 0, err
+		}
+		newPaths[item.dest] = true
+	}
+
+	for _, old := range online {
+		if old.StoragePath != "" && !newPaths[old.StoragePath] {
+			_ = os.Remove(old.StoragePath)
+		}
+		if err := s.db.Subtitle.DeleteOne(old).Exec(ctx); err != nil {
+			return 0, fmt.Errorf("delete replaced subtitle record: %w", err)
+		}
+	}
+
+	for _, item := range staged {
+		if err := s.db.Subtitle.Create().SetMovieID(movieID).SetName(filepath.Base(item.dest)).
+			SetLanguage(string(item.candidate.Language)).SetFormat(item.candidate.Format).
+			SetVersionTag(string(item.candidate.Version)).SetSource(item.candidate.Provider).
+			SetSourceURL(item.candidate.URL).SetStoragePath(item.dest).Exec(ctx); err != nil {
+			return 0, fmt.Errorf("record upgraded subtitle: %w", err)
+		}
+	}
+	return len(staged), nil
 }
 
 // wanted reports whether kind adds a track. With distinctLanguage, the movie

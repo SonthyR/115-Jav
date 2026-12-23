@@ -1,11 +1,15 @@
 package library
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ppxb/miyabi/internal/domain"
+	subtitlemeta "github.com/ppxb/miyabi/internal/domain/subtitle"
 	"github.com/ppxb/miyabi/internal/ent/file"
+	"github.com/ppxb/miyabi/internal/export"
 )
 
 func TestUpgradeLifecycleReconcilesOldFiles(t *testing.T) {
@@ -175,5 +179,69 @@ func TestShortOVANotFlaggedAsLowQualityUpgradeCandidate(t *testing.T) {
 	}
 	if overview.SmallCount != 0 || len(overview.Candidates) != 0 {
 		t.Fatalf("expected 25-min 450MB OVA not to be flagged as low quality, got %+v", overview)
+	}
+}
+
+type stubUpgradeSubExporter struct {
+	calls []subtitlemeta.Target
+}
+
+func (s *stubUpgradeSubExporter) Export(_ context.Context, _ int, target subtitlemeta.Target) (int, error) {
+	s.calls = append(s.calls, target)
+	return 1, nil
+}
+
+func TestReconcileUpgradeAutoBackfillsSubtitles(t *testing.T) {
+	lib, _, _ := libraryFixture(t)
+	ctx := t.Context()
+
+	lib.exportMgr = export.NewManager(export.Config{EmbyDir: t.TempDir()})
+	stub := &stubUpgradeSubExporter{}
+	lib.SetSubtitleExporter(stub)
+
+	film := lib.database.Movie.Create().
+		SetCode("JUR-890").
+		SetTitle("Upgrade To Unsubbed LTX").
+		SetDuration(120).
+		SaveX(ctx)
+	lib.database.File.Create().
+		SetFileID("old-subbed-1").
+		SetName("JUR-890-C.mp4").
+		SetSize(5 * 1024 * 1024 * 1024).
+		SetAccountID(domain.LocalAccountID).
+		SetRootID("local").
+		SetMovieID(film.ID).
+		SaveX(ctx)
+
+	var doneRecords []UpgradeRecord
+	lib.SetOnUpgradeDone(func(r UpgradeRecord) {
+		doneRecords = append(doneRecords, r)
+	})
+
+	if _, err := lib.RegisterUpgrade(ctx, film.ID, "", "", "upgrade-to-ltx"); err != nil {
+		t.Fatalf("RegisterUpgrade error: %v", err)
+	}
+
+	// New unsubbed LTX version arrives.
+	lib.database.File.Create().
+		SetFileID("new-ltx-1").
+		SetName("JUR-890-U-LTX.mp4").
+		SetSize(7 * 1024 * 1024 * 1024).
+		SetAccountID(domain.LocalAccountID).
+		SetRootID("local").
+		SetMovieID(film.ID).
+		SaveX(ctx)
+
+	lib.ReconcileUpgrades(ctx, "JUR-890")
+
+	if len(stub.calls) != 1 {
+		t.Fatalf("expected 1 automatic subtitle backfill call, got %d", len(stub.calls))
+	}
+	gotTarget := stub.calls[0]
+	if gotTarget.Code != "JUR-890" || !gotTarget.Uncensored || gotTarget.DurationMinutes != 120 {
+		t.Fatalf("unexpected subtitle backfill target: %+v", gotTarget)
+	}
+	if len(doneRecords) != 1 || !strings.Contains(doneRecords[0].NewSummary, "LTX") || !strings.Contains(doneRecords[0].NewSummary, "中字") {
+		t.Fatalf("expected completed upgrade summary to show LTX + 中字, got %+v", doneRecords)
 	}
 }

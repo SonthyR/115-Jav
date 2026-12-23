@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ppxb/miyabi/internal/codeid"
+	"github.com/ppxb/miyabi/internal/magnet"
 )
 
 const (
@@ -72,6 +73,7 @@ var (
 type Marks struct {
 	Chinese    bool
 	Uncensored bool
+	LTX        bool
 	FourK      bool
 	// Part is 1-based when the name carries a part marker, otherwise 0.
 	Part int
@@ -82,7 +84,8 @@ func ParseMarks(name, code string) Marks {
 	var marks Marks
 	stem := strings.TrimSuffix(name, path.Ext(name))
 	marks.Chinese = chineseWords.MatchString(stem)
-	marks.Uncensored = uncensoredWords.MatchString(stem)
+	marks.LTX = magnet.IsLTX(stem)
+	marks.Uncensored = marks.LTX || uncensoredWords.MatchString(stem)
 	marks.FourK = fourKPattern.MatchString(stem)
 	rest, ok := afterCode(strings.ToUpper(stem), code)
 	if !ok {
@@ -109,11 +112,14 @@ func ParseMarks(name, code string) Marks {
 	return marks
 }
 
-// QualityRank compares release quality for automatic upgrades: Chinese subtitle
-// and uncensored/4K variants outrank plain releases; equal tiers compare size.
+// QualityRank compares release quality for automatic upgrades: Chinese subtitle,
+// LTX decensored, and uncensored/4K variants outrank plain releases; equal tiers compare size.
 func QualityRank(marks Marks) int {
 	score := 0
 	if marks.Chinese {
+		score += 4
+	}
+	if marks.LTX {
 		score += 4
 	}
 	if marks.Uncensored {
@@ -151,7 +157,7 @@ func VideoName(code string, chinese bool, part, parts int, ext string) string {
 }
 
 // VideoNameWithMarks formats the organized video file name preserving
-// Chinese subtitle (-C / -UC), uncensored (-U), 4K (-4K), and part markers.
+// Chinese subtitle (-C / -UC), uncensored (-U), LTX (-LTX), 4K (-4K), and part markers.
 func VideoNameWithMarks(code string, marks Marks, part, parts int, ext string) string {
 	name := SafeName(codeid.Normalize(code))
 	switch {
@@ -161,6 +167,9 @@ func VideoNameWithMarks(code string, marks Marks, part, parts int, ext string) s
 		name += "-U"
 	case marks.Chinese:
 		name += "-C"
+	}
+	if marks.LTX {
+		name += "-LTX"
 	}
 	if marks.FourK {
 		name += "-4K"

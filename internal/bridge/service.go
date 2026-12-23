@@ -28,6 +28,7 @@ import (
 	"github.com/ppxb/miyabi/internal/ent/subscription"
 	entsubtitle "github.com/ppxb/miyabi/internal/ent/subtitle"
 	"github.com/ppxb/miyabi/internal/ent/task"
+	"github.com/ppxb/miyabi/internal/magnet"
 	"github.com/ppxb/miyabi/internal/subtitle"
 	"github.com/ppxb/miyabi/internal/tasks"
 )
@@ -35,7 +36,7 @@ import (
 const (
 	configSetting    = "bridge.config"
 	ignoredSetting   = "bridge.ignored"
-	ScriptVersion    = "1.11.5"
+	ScriptVersion    = "1.11.17"
 	maxBatchItems    = 200
 	maxSubSearchKeep = 32
 )
@@ -56,12 +57,7 @@ type Status struct {
 }
 
 func normalizeMagnetPrefer(raw string) string {
-	switch strings.TrimSpace(raw) {
-	case "uncensored", "restored":
-		return strings.TrimSpace(raw)
-	default:
-		return "hd_sub"
-	}
+	return magnet.NormalizePrefer(raw)
 }
 
 type LookupItem struct {
@@ -76,6 +72,7 @@ type MovieState struct {
 	LibraryID          int     `json:"library_id,omitempty"`
 	Chinese            bool    `json:"chinese,omitempty"`
 	Uncensored         bool    `json:"uncensored,omitempty"`
+	LTX                bool    `json:"ltx,omitempty"`
 	Is4K               bool    `json:"is_4k,omitempty"`
 	SizeBytes          int64   `json:"size_bytes,omitempty"`
 	FileCount          int     `json:"file_count,omitempty"`
@@ -408,10 +405,11 @@ func (s *Service) LookupStates(ctx context.Context, items []LookupItem) ([]Movie
 			results[i].State = "library"
 			results[i].LibraryID = matched.ID
 			results[i].Chinese = hasChineseSubtitle(matched)
-			sizeBytes, fileCount, uncensored, is4K := summarizeBridgeFiles(matched.Edges.Files)
+			sizeBytes, fileCount, uncensored, ltx, is4K := summarizeBridgeFiles(matched.Edges.Files)
 			results[i].SizeBytes = sizeBytes
 			results[i].FileCount = fileCount
 			results[i].Uncensored = uncensored
+			results[i].LTX = ltx
 			results[i].Is4K = is4K
 			s.mu.RLock()
 			checkUpgrade := s.upgradeChecker
@@ -671,7 +669,7 @@ func (s *Service) SearchSubtitles(ctx context.Context, rawCode string, uncensore
 			Index:    i,
 			Name:     c.Name,
 			Language: string(c.Language),
-			Source:   c.Provider,
+			Source:   c.DisplayProvider(),
 			Format:   c.Format,
 		})
 	}
@@ -732,7 +730,7 @@ func hasChineseSubtitle(m *ent.Movie) bool {
 	return false
 }
 
-func summarizeBridgeFiles(files []*ent.File) (sizeBytes int64, fileCount int, uncensored bool, is4K bool) {
+func summarizeBridgeFiles(files []*ent.File) (sizeBytes int64, fileCount int, uncensored bool, ltx bool, is4K bool) {
 	var videos []*ent.File
 	for _, f := range files {
 		if !domain.IsSTRM(f.Name) {
@@ -745,6 +743,10 @@ func summarizeBridgeFiles(files []*ent.File) (sizeBytes int64, fileCount int, un
 	fileCount = len(videos)
 	for _, f := range videos {
 		sizeBytes += f.Size
+		if magnet.IsLTX(f.Name) {
+			ltx = true
+			uncensored = true
+		}
 		if subtitlemeta.IsUncensored(f.Name) {
 			uncensored = true
 		}
@@ -753,5 +755,5 @@ func summarizeBridgeFiles(files []*ent.File) (sizeBytes int64, fileCount int, un
 			is4K = true
 		}
 	}
-	return sizeBytes, fileCount, uncensored, is4K
+	return sizeBytes, fileCount, uncensored, ltx, is4K
 }

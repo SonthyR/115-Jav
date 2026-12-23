@@ -8,7 +8,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ppxb/miyabi/internal/domain"
+	subtitlemeta "github.com/ppxb/miyabi/internal/domain/subtitle"
 	lib "github.com/ppxb/miyabi/internal/library"
+	"github.com/ppxb/miyabi/internal/offline"
 )
 
 type LibraryManager interface {
@@ -157,6 +159,7 @@ type libraryPageQuery struct {
 	Watched    string  `form:"watched" binding:"omitempty,oneof=yes no"`
 	Problem    string  `form:"problem" binding:"omitempty,oneof=failed nocover versions"`
 	Subtitle   string  `form:"subtitle" binding:"omitempty,oneof=external has missing"`
+	LTX        string  `form:"ltx" binding:"omitempty,oneof=only none"`
 	MinRating  float64 `form:"min_rating" binding:"omitempty,min=0,max=10"`
 }
 
@@ -170,7 +173,7 @@ func libraryMoviesHandler(library LibraryManager) gin.HandlerFunc {
 			Page: query.Page, Limit: query.Limit, Query: query.Query, Chinese: query.Chinese, Sort: query.Sort,
 			Actor: query.Actor, Maker: query.Maker, Series: query.Series, Tag: query.Tag,
 			Year: query.Year, Collection: query.Collection, Watched: query.Watched, Problem: query.Problem,
-			Subtitle: query.Subtitle, MinRating: query.MinRating,
+			Subtitle: query.Subtitle, LTX: query.LTX, MinRating: query.MinRating,
 		})
 		respond(c, movies, err)
 	}
@@ -188,7 +191,7 @@ type libraryRandomPicker interface {
 
 type librarySubtitleBatcher interface {
 	SubtitleBatchState(context.Context) (lib.SubtitleBatchStatus, error)
-	StartSubtitleBatch(context.Context, int) (lib.SubtitleBatchStatus, error)
+	StartSubtitleBatch(context.Context, int, string) (lib.SubtitleBatchStatus, error)
 	CancelSubtitleBatch() lib.SubtitleBatchStatus
 }
 
@@ -315,10 +318,11 @@ func librarySubtitleBatchStartHandler(library LibraryManager) gin.HandlerFunc {
 			return
 		}
 		var input struct {
-			Limit int `json:"limit"`
+			Limit int    `json:"limit"`
+			Mode  string `json:"mode"`
 		}
 		_ = c.ShouldBindJSON(&input)
-		st, err := batcher.StartSubtitleBatch(c.Request.Context(), input.Limit)
+		st, err := batcher.StartSubtitleBatch(c.Request.Context(), input.Limit, input.Mode)
 		respond(c, st, err)
 	}
 }
@@ -331,6 +335,38 @@ func librarySubtitleBatchCancelHandler(library LibraryManager) gin.HandlerFunc {
 			return
 		}
 		respond(c, batcher.CancelSubtitleBatch(), nil)
+	}
+}
+
+type librarySubtitleSettingsManager interface {
+	SubtitleSettings(context.Context) subtitlemeta.Settings
+	UpdateSubtitleSettings(context.Context, subtitlemeta.Settings) (subtitlemeta.Settings, error)
+}
+
+func subtitleSettingsGetHandler(library LibraryManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		mgr, ok := library.(librarySubtitleSettingsManager)
+		if !ok {
+			respond(c, subtitlemeta.Settings{AutoFetch: true}, nil)
+			return
+		}
+		respond(c, mgr.SubtitleSettings(c.Request.Context()), nil)
+	}
+}
+
+func subtitleSettingsUpdateHandler(library LibraryManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		mgr, ok := library.(librarySubtitleSettingsManager)
+		if !ok {
+			c.Error(domain.E(domain.KindNotFound, "不支持修改字幕自动补齐设置", nil))
+			return
+		}
+		input, ok := bindJSON[subtitlemeta.Settings](c)
+		if !ok {
+			return
+		}
+		updated, err := mgr.UpdateSubtitleSettings(c.Request.Context(), input)
+		respond(c, updated, err)
 	}
 }
 
@@ -354,7 +390,7 @@ func libraryUpgradesHandler(library LibraryManager) gin.HandlerFunc {
 			return
 		}
 		query, ok := bindQuery[struct {
-			Filter string `form:"filter" binding:"omitempty,oneof=all small no_sub censored"`
+			Filter string `form:"filter" binding:"omitempty,oneof=all small no_sub censored non_ltx"`
 			Limit  int    `form:"limit" binding:"omitempty,min=1,max=200"`
 		}](c)
 		if !ok {
@@ -365,27 +401,48 @@ func libraryUpgradesHandler(library LibraryManager) gin.HandlerFunc {
 	}
 }
 
-func submitUpgradeOffline(ctx context.Context, offlineMgr OfflineManager, javdbID, code, hash, rawURL string) (domain.OfflineSubmission, error) {
+type upgradeOfflineAdder interface {
+	AddForUpgrade(context.Context, string, string, offline.UpgradeBaseline) (domain.OfflineSubmission, error)
+}
+
+func submitUpgradeOffline(
+	ctx context.Context,
+	offlineMgr OfflineManager,
+	javdbID string,
+	ticket lib.UpgradeRecord,
+	hash, rawURL, prefer string,
+) (domain.OfflineSubmission, error) {
 	if offlineMgr == nil {
 		return domain.OfflineSubmission{}, domain.E(domain.KindNotFound, "离线服务不可用", nil)
 	}
 	if strings.TrimSpace(rawURL) != "" {
 		if directURL, ok := offlineMgr.(directURLOfflineAdder); ok {
-			return directURL.AddDirectURL(ctx, javdbID, code, rawURL)
+			return directURL.AddDirectURL(ctx, javdbID, ticket.Code, rawURL)
 		}
 	}
 	if strings.TrimSpace(hash) != "" {
 		if direct, ok := offlineMgr.(directOfflineAdder); ok {
-			return direct.AddDirect(ctx, javdbID, code, hash)
+			return direct.AddDirect(ctx, javdbID, ticket.Code, hash)
 		}
 	}
 	if strings.TrimSpace(javdbID) == "" {
 		return domain.OfflineSubmission{}, domain.E(domain.KindInvalid, "该影片缺少 JavDB 编号，请先重新刮削或在 JavDB 页面直接点击洗版", nil)
 	}
+	if smart, ok := offlineMgr.(upgradeOfflineAdder); ok {
+		return smart.AddForUpgrade(ctx, javdbID, prefer, offline.UpgradeBaseline{
+			Code:       ticket.Code,
+			Summary:    ticket.OldSummary,
+			SizeBytes:  ticket.OldSizeBytes,
+			Chinese:    ticket.OldChinese,
+			Uncensored: ticket.OldUncensored,
+			LTX:        ticket.OldLTX,
+			Is4K:       ticket.OldIs4K,
+		})
+	}
 	return offlineMgr.Add(ctx, javdbID, hash)
 }
 
-func libraryMovieUpgradeHandler(library LibraryManager, offlineMgr OfflineManager) gin.HandlerFunc {
+func libraryMovieUpgradeHandler(library LibraryManager, offlineMgr OfflineManager, bridgeMgr BridgeManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		upgrader, ok := library.(libraryUpgrader)
 		if !ok {
@@ -418,7 +475,11 @@ func libraryMovieUpgradeHandler(library LibraryManager, offlineMgr OfflineManage
 			c.Error(err)
 			return
 		}
-		sub, err := submitUpgradeOffline(c.Request.Context(), offlineMgr, ticket.JavDBID, ticket.Code, input.Hash, input.URL)
+		prefer := "hd_sub"
+		if bridgeMgr != nil {
+			prefer = bridgeMgr.Status().MagnetPrefer
+		}
+		sub, err := submitUpgradeOffline(c.Request.Context(), offlineMgr, ticket.JavDBID, ticket, input.Hash, input.URL, prefer)
 		if err != nil {
 			_ = upgrader.CancelUpgrade(c.Request.Context(), ticket.ID)
 			c.Error(err)

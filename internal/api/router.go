@@ -44,6 +44,7 @@ type Dependencies struct {
 	Avatars        AvatarSource
 	Bridge         BridgeManager
 	Notify         NotifyManager
+	TelegramBot    TelegramBotStatusProvider
 	Frontend       fs.FS
 	PublicURL      string
 	STRMToken      string
@@ -87,7 +88,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		bridgeAuthed.PUT("/preferences", bridgePreferencesUpdateHandler(deps.Bridge))
 		bridgeAuthed.POST("/states", bridgeStatesHandler(deps.Bridge))
 		bridgeAuthed.GET("/actor", bridgeActorHandler(deps.Bridge))
-		bridgeAuthed.POST("/offline", bridgeOfflineAddHandler(deps.Offline))
+		bridgeAuthed.POST("/offline", bridgeOfflineAddHandler(deps.Offline, deps.Catalogue, deps.Organize))
 		bridgeAuthed.POST("/offline/:id/next", offlineControlHandler(deps.Offline, true))
 		bridgeAuthed.POST("/offline/:id/cancel", offlineControlHandler(deps.Offline, false))
 		bridgeAuthed.POST("/manual", offlineManualHandler(deps.Offline))
@@ -125,7 +126,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 			bridgeAuthed.POST("/organize/run", organizeRunHandler(deps.Organize))
 		}
 		if deps.Library != nil && deps.Offline != nil {
-			bridgeAuthed.POST("/upgrade", bridgeUpgradeHandler(deps.Library, deps.Offline))
+			bridgeAuthed.POST("/upgrade", bridgeUpgradeHandler(deps.Library, deps.Offline, deps.Bridge, deps.Organize))
 		}
 	}
 
@@ -147,6 +148,8 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	settingsAPI := protected.Group("/settings", noStore())
 	settingsAPI.GET("/scraping", metadataSettingsHandler(deps.Metadata))
 	settingsAPI.PUT("/scraping", metadataUpdateHandler(deps.Metadata))
+	settingsAPI.GET("/subtitles", subtitleSettingsGetHandler(deps.Library))
+	settingsAPI.PUT("/subtitles", subtitleSettingsUpdateHandler(deps.Library))
 	settingsAPI.GET("/system", dataInfoHandler(deps.Maintenance))
 	settingsAPI.GET("/backup", dataBackupDownloadHandler(deps.Maintenance))
 	settingsAPI.GET("/backups/:name", dataBackupItemDownloadHandler(deps.Maintenance))
@@ -156,6 +159,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	settingsAPI.POST("/network/test", networkTestHandler(deps.Network))
 	settingsAPI.GET("/emby", embyConfigHandler(deps.Emby))
 	settingsAPI.PUT("/emby", embyUpdateHandler(deps.Emby))
+	settingsAPI.PUT("/emby/views", embyClientViewsUpdateHandler(deps.Emby))
 	settingsAPI.POST("/emby/test", embyTestHandler(deps.Emby))
 	settingsAPI.GET("/organize", organizeConfigHandler(deps.Organize))
 	settingsAPI.PUT("/organize", organizeUpdateHandler(deps.Organize))
@@ -164,6 +168,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	settingsAPI.GET("/javdb", javdbAccountHandler(deps.JavDB))
 	settingsAPI.POST("/javdb/captcha", javdbCaptchaHandler(deps.JavDB))
 	settingsAPI.POST("/javdb", javdbAccountUpdateHandler(deps.JavDB))
+	settingsAPI.DELETE("/javdb", javdbAccountClearHandler(deps.JavDB))
 	if deps.Bridge != nil {
 		settingsAPI.GET("/bridge", bridgeSettingsHandler(deps.Bridge, deps.PublicURL))
 		settingsAPI.PUT("/bridge", bridgeSettingsUpdateHandler(deps.Bridge, deps.PublicURL))
@@ -174,6 +179,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		settingsAPI.GET("/notify", notifyConfigHandler(deps.Notify))
 		settingsAPI.PUT("/notify", notifyUpdateHandler(deps.Notify))
 		settingsAPI.POST("/notify/test", notifyTestHandler(deps.Notify))
+		settingsAPI.GET("/notify/bot", notifyBotStatusHandler(deps.TelegramBot))
 	}
 
 	protected.GET("/library/movies", libraryMoviesHandler(deps.Library))
@@ -190,7 +196,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	protected.GET("/library/movies/:id", libraryMovieHandler(deps.Library))
 	protected.DELETE("/library/movies/:id", libraryMovieDeleteHandler(deps.Library))
 	protected.POST("/library/movies/:id/files/keep", libraryKeepFileHandler(deps.Library))
-	protected.POST("/library/movies/:id/upgrade", libraryMovieUpgradeHandler(deps.Library, deps.Offline))
+	protected.POST("/library/movies/:id/upgrade", libraryMovieUpgradeHandler(deps.Library, deps.Offline, deps.Bridge))
 	protected.POST("/library/movies/:id/scrape", libraryMovieScrapeHandler(deps.Library))
 	protected.GET("/library/movies/:id/previews/:index", libraryPreviewHandler(deps.Library, deps.Metadata))
 	protected.POST("/library/scan", libraryScanHandler(deps.Library, deps.Emby))

@@ -140,6 +140,13 @@ export function LibraryInsightsPage() {
               </div>
               <div className="space-y-3">
                 <CoverageBar
+                  label="✨ LTX 破解版"
+                  count={overview.ltx_count}
+                  total={overview.total_movies}
+                  tone="bg-violet-500"
+                  link={{ to: '/browse', search: { ltx: 'only' } }}
+                />
+                <CoverageBar
                   label="中文字幕"
                   count={overview.chinese_count}
                   total={overview.total_movies}
@@ -361,6 +368,14 @@ export function LibraryInsightsPage() {
                     <span className="truncate text-muted-foreground">{m.title}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
+                    {m.ltx ? (
+                      <Badge
+                        variant="outline"
+                        className="border-violet-500/45 bg-violet-500/10 text-violet-500"
+                      >
+                        LTX
+                      </Badge>
+                    ) : null}
                     {m.is_4k ? <Badge variant="outline">4K</Badge> : null}
                     {m.uncensored ? <Badge variant="outline">无码</Badge> : null}
                     {m.chinese ? <Badge variant="outline">中字</Badge> : null}

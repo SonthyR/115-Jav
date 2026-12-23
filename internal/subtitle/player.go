@@ -88,10 +88,18 @@ func (p *Player) Search(ctx context.Context, movieID int) ([]SearchResult, error
 		return nil, fmt.Errorf("list movie videos: %w", err)
 	}
 	uncensored := false
+	videoPart := 0
 	for _, name := range names {
 		uncensored = uncensored || subtitlemeta.IsUncensored(name)
 	}
-	candidates := p.finder.Search(ctx, record.Code, uncensored)
+	if len(names) == 1 {
+		videoPart = DetectPart(names[0])
+	}
+	durationSec := 0
+	if record.Duration != nil && *record.Duration > 0 {
+		durationSec = *record.Duration * 60
+	}
+	candidates := p.finder.SearchWithContext(ctx, record.Code, uncensored, durationSec, videoPart)
 	p.mu.Lock()
 	if _, ok := p.searches[movieID]; !ok {
 		p.order = append(p.order, movieID)
@@ -104,7 +112,7 @@ func (p *Player) Search(ctx context.Context, movieID int) ([]SearchResult, error
 	p.mu.Unlock()
 	results := make([]SearchResult, 0, len(candidates))
 	for i, candidate := range candidates {
-		results = append(results, SearchResult{Index: i, Name: candidate.Name, Provider: candidate.Provider,
+		results = append(results, SearchResult{Index: i, Name: candidate.Name, Provider: candidate.DisplayProvider(),
 			Language: string(candidate.Language), Format: candidate.Format})
 	}
 	return results, nil

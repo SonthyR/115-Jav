@@ -52,6 +52,7 @@ export function PosterCard({ movie, className }: { movie: LibraryMovie; classNam
           {movie.code}
         </span>
         <div className="pointer-events-none absolute top-2 right-2 z-30 flex gap-1">
+          {movie.ltx ? <PosterTag tone="ltx">LTX</PosterTag> : null}
           {movie.chinese ? <PosterTag>中字</PosterTag> : null}
           {movie.file_count > 1 ? <PosterTag>{movie.file_count} 个文件</PosterTag> : null}
         </div>
@@ -85,9 +86,16 @@ export function PosterSkeletons({ count }: { count: number }) {
   ))
 }
 
-function PosterTag({ children }: { children: ReactNode }) {
+function PosterTag({ children, tone }: { children: ReactNode; tone?: 'ltx' }) {
   return (
-    <span className="rounded-[3px] border border-white/20 bg-black/35 px-1.5 py-px font-mono text-[10px] tracking-[0.02em] text-white/90 backdrop-blur-sm">
+    <span
+      className={cn(
+        'rounded-[3px] border px-1.5 py-px font-mono text-[10px] tracking-[0.02em] backdrop-blur-sm',
+        tone === 'ltx'
+          ? 'border-violet-400/50 bg-violet-600/85 font-semibold text-white'
+          : 'border-white/20 bg-black/35 text-white/90'
+      )}
+    >
       {children}
     </span>
   )

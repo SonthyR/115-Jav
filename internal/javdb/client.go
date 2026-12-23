@@ -40,6 +40,7 @@ type jsonTransport interface {
 type Client struct {
 	options        Options
 	limiter        *rate.Limiter
+	jitterMax      time.Duration
 	cooldownMu     sync.Mutex
 	cooldownUntil  time.Time
 	authMu         sync.RWMutex
@@ -95,6 +96,7 @@ func New(options Options) (*Client, error) {
 	client := &Client{
 		options:        options,
 		limiter:        rate.NewLimiter(defaultRate, defaultBurst),
+		jitterMax:      maxRequestJitter,
 		username:       username,
 		password:       password,
 		token:          token,
@@ -244,6 +246,16 @@ func (c *Client) credentials() (string, string) {
 	c.authMu.RLock()
 	defer c.authMu.RUnlock()
 	return c.username, c.password
+}
+
+// ClearCredentials removes saved credentials and bearer token so requests run anonymously.
+func (c *Client) ClearCredentials() {
+	c.authMu.Lock()
+	c.username = ""
+	c.password = ""
+	c.token = ""
+	c.tokenExpiresAt = time.Time{}
+	c.authMu.Unlock()
 }
 
 func (c *Client) invalidateToken(failed string) {

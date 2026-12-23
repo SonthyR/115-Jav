@@ -205,9 +205,17 @@ func (r *scanRun) notifyAfterCommit(tx *ent.Tx, change tasks.Change, queued bool
 	})
 }
 
-// IndexDownloadedMovie binds a completed download target to a movie record with its known JavDB ID.
+// IndexDownloadedMovie binds a completed download target to a movie record,
+// attaching a known JavDB ID when present or matching/creating by code otherwise.
 func IndexDownloadedMovie(ctx context.Context, tx *ent.Tx, payload domain.ScanPayload) (int, error) {
 	code := codeid.Normalize(payload.Code)
+	if payload.JavDBID == "" {
+		matched, err := indexMovies(ctx, tx, []string{code})
+		if err != nil {
+			return 0, fmt.Errorf("index downloaded movie: %w", err)
+		}
+		return matched[code], nil
+	}
 	if err := tx.Movie.Create().SetCode(code).SetJavdbID(payload.JavDBID).
 		OnConflict().Ignore().Exec(ctx); err != nil {
 		return 0, fmt.Errorf("index downloaded movie: %w", err)

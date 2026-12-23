@@ -21,6 +21,7 @@ import { toast } from 'sonner'
 import { describeApiError } from '@/api/client'
 import {
   type AuditDuplicateMovie,
+  type SubtitleBatchMode,
   type UpgradeFilter,
   useCancelSubtitleBatch,
   useCancelUpgrade,
@@ -91,7 +92,8 @@ export function LibraryAuditDialog({
   const cancelSubBatch = useCancelSubtitleBatch()
 
   const [deleteCloud, setDeleteCloud] = useState(true)
-  const [subLimit, setSubLimit] = useState('50')
+  const [subLimit, setSubLimit] = useState('100')
+  const [subMode, setSubMode] = useState<SubtitleBatchMode>('missing')
 
   const report = audit.data
   const batch = subBatch.data
@@ -241,7 +243,8 @@ export function LibraryAuditDialog({
                         ['all', '推荐洗版'],
                         ['small', `低画质 <2GB (${upData?.small_count ?? 0})`],
                         ['no_sub', `缺中字 (${upData?.no_sub_count ?? 0})`],
-                        ['censored', `有码 (${upData?.censored_count ?? 0})`]
+                        ['censored', `有码 (${upData?.censored_count ?? 0})`],
+                        ['non_ltx', `待升 LTX (${upData?.non_ltx_count ?? 0})`]
                       ] as const
                     ).map(([key, label]) => (
                       <Button
@@ -308,6 +311,15 @@ export function LibraryAuditDialog({
                                     {item.code}
                                     <ExternalLinkIcon className="size-3 opacity-50" />
                                   </Link>
+                                  <a
+                                    href={`https://ltxlib.dpdns.org/movie/${encodeURIComponent(item.code)}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-0.5 rounded border border-violet-500/40 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-medium text-violet-400 transition-colors hover:bg-violet-500/20"
+                                    title="在 Jasna-LTX 资源库查看是否有 LTX 破解版"
+                                  >
+                                    ✨ LTX库
+                                  </a>
                                   <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                                     {formatSize(item.size_bytes)}
                                   </span>
@@ -692,11 +704,11 @@ export function LibraryAuditDialog({
                   <div className="space-y-1">
                     <h4 className="flex items-center gap-1.5 text-sm font-semibold">
                       <SubtitlesIcon className="size-4 text-gold" />
-                      批量搜索并挂载外挂中文字幕
+                      批量补齐与升级外挂中文字幕
                     </h4>
                     <p className="text-xs text-muted-foreground">
-                      自动扫描缺少中字标记且尚无外挂字幕的单文件影片，从字幕库匹配下载并保存，网页播放与
-                      Infuse 均可直接加载。
+                      接入 JavBuzz（65,000+ 番号 AI 精校）+ SubtitleCat 原传中字优先 +
+                      迅雷时长对齐，下载后自动校验时长与完整度。
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -709,6 +721,7 @@ export function LibraryAuditDialog({
                         <SelectItem value="50">单次 50 部</SelectItem>
                         <SelectItem value="100">单次 100 部</SelectItem>
                         <SelectItem value="200">单次 200 部</SelectItem>
+                        <SelectItem value="500">单次 500 部</SelectItem>
                       </SelectContent>
                     </Select>
                     {batch?.running ? (
@@ -719,7 +732,7 @@ export function LibraryAuditDialog({
                         disabled={cancelSubBatch.isPending}
                         onClick={() =>
                           cancelSubBatch.mutate(undefined, {
-                            onSuccess: () => toast.info('已停止字幕补齐任务')
+                            onSuccess: () => toast.info('已停止字幕处理任务')
                           })
                         }
                       >
@@ -730,12 +743,27 @@ export function LibraryAuditDialog({
                       <Button
                         type="button"
                         size="sm"
-                        disabled={startSubBatch.isPending || (batch?.missing_count ?? 0) === 0}
+                        disabled={
+                          startSubBatch.isPending ||
+                          (subMode === 'missing'
+                            ? (batch?.missing_count ?? 0) === 0
+                            : (batch?.online_movie_count ?? 0) === 0)
+                        }
                         onClick={() =>
-                          startSubBatch.mutate(Number(subLimit) || 50, {
-                            onSuccess: () => toast.success('已启动外挂字幕批量补齐'),
-                            onError: err => toast.error(describeApiError(err))
-                          })
+                          startSubBatch.mutate(
+                            { limit: Number(subLimit) || 100, mode: subMode },
+                            {
+                              onSuccess: () =>
+                                toast.success(
+                                  subMode === 'missing'
+                                    ? '已启动外挂字幕批量补齐'
+                                    : subMode === 'fix_invalid'
+                                      ? '已启动不合格在线字幕智能修复'
+                                      : '已启动全部旧在线字幕重新优选'
+                                ),
+                              onError: err => toast.error(describeApiError(err))
+                            }
+                          )
                         }
                       >
                         {startSubBatch.isPending ? (
@@ -743,19 +771,70 @@ export function LibraryAuditDialog({
                         ) : (
                           <PlayIcon className="size-3.5" />
                         )}
-                        开始补齐
+                        {subMode === 'missing'
+                          ? '开始补齐'
+                          : subMode === 'fix_invalid'
+                            ? '开始体检修复'
+                            : '开始全量升级'}
                       </Button>
                     )}
                   </div>
                 </div>
+
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {(
+                    [
+                      {
+                        value: 'missing',
+                        title: `补齐缺字影片 (${batch?.missing_count ?? 0})`,
+                        desc: '仅扫描无中字标记且尚无外挂字幕的影片'
+                      },
+                      {
+                        value: 'fix_invalid',
+                        title: `修复不合格在线字幕 (${batch?.online_movie_count ?? 0})`,
+                        desc: '检测已有在线字幕的时长与完整度，仅替换有问题的旧字幕'
+                      },
+                      {
+                        value: 'upgrade_online',
+                        title: `全部旧在线字幕升级 (${batch?.online_movie_count ?? 0})`,
+                        desc: '把旧 SubtitleCat / 迅雷字幕重刷为 JavBuzz 与原传精校源'
+                      }
+                    ] as const
+                  ).map(option => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      disabled={batch?.running}
+                      onClick={() => setSubMode(option.value)}
+                      className={cn(
+                        'rounded-lg border p-3 text-left transition-colors',
+                        subMode === option.value
+                          ? 'border-gold/70 bg-gold/10'
+                          : 'border-border/80 bg-background/40 hover:bg-muted/40',
+                        batch?.running && 'opacity-60'
+                      )}
+                    >
+                      <p className="text-xs font-semibold">{option.title}</p>
+                      <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
+                        {option.desc}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+
+                <p className="rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-[11px] text-muted-foreground">
+                  安全保护：绝不会修改或删除片源自带的本地原装字幕（
+                  <code className="font-mono">local</code>
+                  ）；升级已有在线字幕时，只有拉取到且通过时长/完整度校验的新字幕才会替换旧文件，否则原样保留。
+                </p>
 
                 {batch && (batch.running || batch.total > 0) ? (
                   <div className="space-y-2.5 rounded-lg bg-muted/40 p-4 text-xs">
                     <div className="flex items-center justify-between">
                       <span className="font-medium">
                         {batch.running
-                          ? `正在匹配：${batch.current_code || '准备中…'}`
-                          : '最近一次补齐已完成'}
+                          ? `正在处理：${batch.current_code || '准备中…'}`
+                          : '最近一次处理已完成'}
                       </span>
                       <span className="font-mono tabular-nums">
                         {batch.processed} / {batch.total}
@@ -770,8 +849,8 @@ export function LibraryAuditDialog({
                       />
                     </div>
                     <div className="flex flex-wrap gap-4 text-muted-foreground">
-                      <span>成功挂载：{batch.attached} 部</span>
-                      <span>暂无可用字幕：{batch.skipped} 部</span>
+                      <span>已更新/挂载：{batch.attached} 部</span>
+                      <span>保持不变/跳过：{batch.skipped} 部</span>
                       <span>失败：{batch.failed} 部</span>
                     </div>
                     {batch.last_error ? (

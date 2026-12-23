@@ -8,6 +8,16 @@ import {
 
 import { apiGet, apiPost, apiPut } from '@/api/client'
 
+export type EmbyClientViewKey =
+  | 'chinese'
+  | 'ltx'
+  | 'uncensored'
+  | 'high_rated'
+  | 'unwatched'
+  | 'four_k'
+  | 'recent_year'
+  | 'boxsets'
+
 export type EmbyConfig = {
   enabled: boolean
   server_url: string
@@ -16,6 +26,8 @@ export type EmbyConfig = {
   local_dir?: string
   sync_actors?: boolean
   public_url?: string
+  client_views?: EmbyClientViewKey[]
+  ltx_title_badge?: boolean
 }
 
 export type EmbyServerInfo = {
@@ -68,5 +80,21 @@ export function useTestEmbyConfig() {
   return useMutation({
     mutationFn: (config?: Partial<EmbyConfig>) =>
       apiPost<EmbyServerInfo>('/api/settings/emby/test', config)
+  })
+}
+
+export function useUpdateEmbyClientViews() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: { views?: EmbyClientViewKey[]; ltx_title_badge?: boolean }) =>
+      apiPut<{ views: EmbyClientViewKey[]; ltx_title_badge: boolean }>(
+        '/api/settings/emby/views',
+        payload
+      ),
+    onSuccess: data => {
+      queryClient.setQueryData<EmbyConfig | undefined>(embyKeys.config, prev =>
+        prev ? { ...prev, client_views: data.views, ltx_title_badge: data.ltx_title_badge } : prev
+      )
+    }
   })
 }

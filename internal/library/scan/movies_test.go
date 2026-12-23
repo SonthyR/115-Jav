@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ppxb/miyabi/internal/database"
+	"github.com/ppxb/miyabi/internal/domain"
 )
 
 func TestIndexMoviesBindsEquivalentNumbers(t *testing.T) {
@@ -137,5 +138,31 @@ func TestIndexMoviesReusesDateSpellingsAcrossScans(t *testing.T) {
 		if count := tx.Movie.Query().CountX(t.Context()); count != 2 {
 			t.Fatalf("scan created %d movies, want 2", count)
 		}
+	}
+}
+
+func TestIndexDownloadedMovieWithoutJavDBID(t *testing.T) {
+	ctx := t.Context()
+	store, err := database.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	tx, err := store.Client.Tx(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := IndexDownloadedMovie(ctx, tx, domain.ScanPayload{Code: "ipx-489"})
+	if err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("IndexDownloadedMovie without JavDBID: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	rec := store.Client.Movie.GetX(ctx, id)
+	if rec.Code != "IPX-489" || rec.JavdbID != nil {
+		t.Fatalf("got code=%q javdb=%v", rec.Code, rec.JavdbID)
 	}
 }

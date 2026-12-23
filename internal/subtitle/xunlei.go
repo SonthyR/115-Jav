@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 )
 
 const defaultXunleiEndpoint = "https://api-shoulei-ssl.xunlei.com/oracle/subtitle"
+
+var doubleHopLangPattern = regexp.MustCompile(`(?i)[-_](?:th|ko|en|vi|id|ms|ru|es|fr|de)[-_]zh(?:[-_](?:cn|tw))?\b`)
 
 type XunleiProvider struct {
 	endpoint string
@@ -36,6 +39,7 @@ type xunleiItem struct {
 	Title     string   `json:"title"`
 	URL       string   `json:"url"`
 	Ext       string   `json:"ext"`
+	Duration  int      `json:"duration"`
 	Languages []string `json:"languages"`
 }
 
@@ -77,12 +81,14 @@ func (p *XunleiProvider) Search(ctx context.Context, code string) ([]Candidate, 
 			ext = "srt"
 		}
 		candidates = append(candidates, Candidate{
-			Provider: "迅雷",
-			Name:     name,
-			URL:      item.URL,
-			Format:   subtitlemeta.Format(ext),
-			Language: subtitlemeta.LanguageHint(strings.Join(item.Languages, " ") + " " + name),
-			Version:  subtitlemeta.DetectVersion(name),
+			Provider:          "迅雷",
+			Name:              name,
+			URL:               item.URL,
+			Format:            subtitlemeta.Format(ext),
+			Language:          subtitlemeta.LanguageHint(strings.Join(item.Languages, " ") + " " + name),
+			Version:           subtitlemeta.DetectVersion(name),
+			DurationSec:       item.Duration / 1000,
+			MachineTranslated: doubleHopLangPattern.MatchString(name),
 		})
 	}
 

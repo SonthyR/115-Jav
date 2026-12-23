@@ -56,3 +56,20 @@ func javdbAccountUpdateHandler(manager JavDBAccountManager) gin.HandlerFunc {
 		respond(c, account, err)
 	}
 }
+
+type javdbAccountClearer interface {
+	ClearJavDBAccount(context.Context) error
+}
+
+func javdbAccountClearHandler(manager JavDBAccountManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if clearer, ok := manager.(javdbAccountClearer); ok {
+			if err := clearer.ClearJavDBAccount(c.Request.Context()); err != nil {
+				c.Error(err)
+				return
+			}
+		}
+		account, err := manager.JavDBAccount(c.Request.Context())
+		respond(c, account, err)
+	}
+}

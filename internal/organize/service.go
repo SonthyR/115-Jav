@@ -165,6 +165,65 @@ type Service struct {
 	sizes map[string]string
 	// failed holds items already reported, so each failure is logged once.
 	failed map[string]string
+	ltxMu  sync.Mutex
+}
+
+const ltxHintsSetting = "organize.ltx_hints"
+
+// MarkPendingLTX remembers that an incoming download for code is an LTX decensored release
+// even if its raw filename (e.g. "ATID-403.mp4" from ltxlib.dpdns.org) omits "-LTX".
+func (s *Service) MarkPendingLTX(ctx context.Context, rawCode string) {
+	code := codeid.Normalize(strings.TrimSpace(rawCode))
+	if code == "" || s.db == nil {
+		return
+	}
+	s.ltxMu.Lock()
+	defer s.ltxMu.Unlock()
+	hints, _, _ := database.LoadSetting[map[string]int64](ctx, s.db, ltxHintsSetting)
+	if hints == nil {
+		hints = make(map[string]int64)
+	}
+	cutoff := time.Now().Add(-7 * 24 * time.Hour).Unix()
+	for k, ts := range hints {
+		if ts < cutoff {
+			delete(hints, k)
+		}
+	}
+	hints[code] = time.Now().Unix()
+	_ = database.SaveSetting(ctx, s.db, ltxHintsSetting, hints)
+}
+
+func (s *Service) hasPendingLTX(ctx context.Context, rawCode string) bool {
+	code := codeid.Normalize(strings.TrimSpace(rawCode))
+	if code == "" || s.db == nil {
+		return false
+	}
+	s.ltxMu.Lock()
+	defer s.ltxMu.Unlock()
+	hints, found, err := database.LoadSetting[map[string]int64](ctx, s.db, ltxHintsSetting)
+	if err != nil || !found {
+		return false
+	}
+	ts, ok := hints[code]
+	return ok && ts >= time.Now().Add(-7*24*time.Hour).Unix()
+}
+
+func (s *Service) clearPendingLTX(ctx context.Context, rawCode string) {
+	code := codeid.Normalize(strings.TrimSpace(rawCode))
+	if code == "" || s.db == nil {
+		return
+	}
+	s.ltxMu.Lock()
+	defer s.ltxMu.Unlock()
+	hints, found, err := database.LoadSetting[map[string]int64](ctx, s.db, ltxHintsSetting)
+	if err != nil || !found {
+		return
+	}
+	if _, ok := hints[code]; !ok {
+		return
+	}
+	delete(hints, code)
+	_ = database.SaveSetting(ctx, s.db, ltxHintsSetting, hints)
 }
 
 func New(db *ent.Client, d *drive.Drive, metadata Resolver, scanner Scanner, wake func()) *Service {
@@ -587,7 +646,7 @@ func (r *run) plan(ctx context.Context, item release) (plan, string) {
 		actors = append(actors, known)
 	}
 	if !r.listed {
-		if r.actorDirs, err = r.files.Entries(ctx, r.files.Source().Directory.ID); err != nil {
+		if r.actorDirs, err = r.listActorDirs(ctx); err != nil {
 			return p, "读取整理后目录失败：" + err.Error()
 		}
 		r.listed = true
@@ -603,11 +662,14 @@ func (r *run) plan(ctx context.Context, item release) (plan, string) {
 	videos := slices.Clone(item.videos)
 	slices.SortFunc(videos, func(a, b pan.File) int { return strings.Compare(a.Name, b.Name) })
 	folder := ParseMarks(item.entry.Name, p.code)
+	hintLTX := r.service.hasPendingLTX(ctx, p.code)
 	for i, video := range videos {
 		marks := ParseMarks(video.Name, p.code)
+		isLTX := marks.LTX || folder.LTX || hintLTX
 		merged := Marks{
 			Chinese:    marks.Chinese || folder.Chinese,
-			Uncensored: marks.Uncensored || folder.Uncensored,
+			Uncensored: marks.Uncensored || folder.Uncensored || isLTX,
+			LTX:        isLTX,
 			FourK:      marks.FourK || folder.FourK,
 			Part:       marks.Part,
 		}
@@ -729,6 +791,7 @@ func (r *run) execute(ctx context.Context, rule Rule, item release, p plan) (str
 	if err := r.files.Move(ctx, ids, codeID); err != nil {
 		return "", fmt.Errorf("移动失败：%w", err)
 	}
+	r.service.clearPendingLTX(ctx, p.code)
 	if item.entry.IsDirectory && r.cfg.CleanJunk {
 		if err := r.files.Delete(ctx, []string{item.entry.ID}, rule.Source.ID); err != nil {
 			slog.WarnContext(ctx, "failed to recycle organized release folder", "name", item.entry.Name, "error", err)
@@ -821,7 +884,48 @@ func (r *run) ensureActorDir(ctx context.Context, root, name string) (string, er
 	return id, nil
 }
 
-// fail logs the release once and moves it to the rule's failed folder.
+func (r *run) listActorDirs(ctx context.Context) ([]pan.File, error) {
+	rootID := r.files.Source().Directory.ID
+	var lastErr error
+	for attempt := range placeAttempts {
+		if attempt > 0 {
+			delay := r.service.placeDelay
+			if delay <= 0 {
+				delay = time.Second
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(delay * time.Duration(attempt)):
+			}
+		}
+		entries, err := r.files.Entries(ctx, rootID)
+		if err == nil {
+			return entries, nil
+		}
+		lastErr = err
+		if !isTransientListingError(err.Error()) {
+			return nil, err
+		}
+	}
+	return nil, lastErr
+}
+
+func isTransientListingError(msg string) bool {
+	return strings.Contains(msg, "读取期间变化") || strings.Contains(msg, "分页不完整")
+}
+
+func shouldKeepInInbox(reason string) bool {
+	return isTransientListingError(reason) ||
+		strings.Contains(reason, "读取整理后目录失败") ||
+		strings.Contains(reason, "JavDB 登录已失效") ||
+		strings.Contains(reason, "帳號已被臨時停用") ||
+		strings.Contains(reason, "账号已被临时停用")
+}
+
+// fail logs the release once and moves it to the rule's failed folder, except
+// for transient 115 listing races or global scraper auth/rate-limit outages
+// where leaving the release in the inbox lets the next pass succeed cleanly.
 func (r *run) fail(ctx context.Context, rule Rule, item release, code, reason string) error {
 	r.service.mu.Lock()
 	reported := r.service.failed[item.entry.ID] == reason
@@ -831,7 +935,9 @@ func (r *run) fail(ctx context.Context, rule Rule, item release, code, reason st
 		return nil
 	}
 	detail := reason
-	if rule.Failed.ID != "" && !rule.DryRun {
+	if shouldKeepInInbox(reason) {
+		detail += "；已保留在整理前目录，恢复后自动重试"
+	} else if rule.Failed.ID != "" && !rule.DryRun {
 		if err := r.files.Move(ctx, []string{item.entry.ID}, rule.Failed.ID); err != nil {
 			detail += "；移到失败目录也失败：" + err.Error()
 		} else {
@@ -893,6 +999,8 @@ func (s *Service) Place(ctx context.Context, fileID, code string) (string, error
 			rules = append([]Rule{rule}, rules...)
 		}
 	}
+	normCode := codeid.Normalize(strings.TrimSpace(code))
+	minSize := int64(cfg.MinVideoMB) << 20
 	var (
 		rule    Rule
 		entry   pan.File
@@ -900,6 +1008,10 @@ func (s *Service) Place(ctx context.Context, fileID, code string) (string, error
 		listErr error
 		rootDir []pan.File
 	)
+	type ruleEntries struct {
+		rule    Rule
+		entries []pan.File
+	}
 	for attempt := range placeAttempts {
 		if attempt > 0 {
 			select {
@@ -909,6 +1021,7 @@ func (s *Service) Place(ctx context.Context, fileID, code string) (string, error
 			}
 		}
 		listErr = nil
+		listed := make([]ruleEntries, 0, len(rules))
 		for _, candidate := range rules {
 			entries, err := files.Entries(ctx, candidate.Source.ID)
 			if err != nil {
@@ -918,9 +1031,23 @@ func (s *Service) Place(ctx context.Context, fileID, code string) (string, error
 			if candidate.Source.ID == root {
 				rootDir = entries
 			}
-			if index := slices.IndexFunc(entries, func(entry pan.File) bool { return entry.ID == fileID }); index >= 0 {
-				rule, entry, found = candidate, entries[index], true
-				break
+			if fileID != "" {
+				if index := slices.IndexFunc(entries, func(entry pan.File) bool { return entry.ID == fileID }); index >= 0 {
+					rule, entry, found = candidate, entries[index], true
+					break
+				}
+			}
+			listed = append(listed, ruleEntries{rule: candidate, entries: entries})
+		}
+		if !found && normCode != "" {
+			// Single-file ED2K downloads on 115 often report file_id as the inbox folder ID
+			// (wp_path_id) or empty instead of the child file's ID; fall back to matching
+			// the release code in the inbox (or loose videos in the library root).
+			for _, item := range listed {
+				if matched, ok := matchPlaceEntryByCode(item.entries, item.rule, root, normCode, minSize); ok {
+					rule, entry, found = item.rule, matched, true
+					break
+				}
 			}
 		}
 		if found {
@@ -943,7 +1070,6 @@ func (s *Service) Place(ctx context.Context, fileID, code string) (string, error
 		return "", fmt.Errorf("%w: no video", ErrNotPlaced)
 	}
 	p, failure := r.plan(ctx, item)
-	normCode := codeid.Normalize(strings.TrimSpace(code))
 	if failure != "" && normCode != "" && !codeid.IsEquivalent(p.code, normCode) &&
 		(failure == "无法识别番号" || strings.HasPrefix(failure, "刮削失败：")) {
 		item.code = normCode
@@ -969,4 +1095,50 @@ func (s *Service) Place(ctx context.Context, fileID, code string) (string, error
 	}
 	s.record(ctx, Entry{Source: item.entry.Name, Code: p.code, Target: p.describe(), Status: "done", Detail: "离线下载"})
 	return codeID, nil
+}
+
+func matchPlaceEntryByCode(entries []pan.File, rule Rule, root, normCode string, minSize int64) (pan.File, bool) {
+	var best pan.File
+	found := false
+	inRoot := rule.Source.ID == root
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name, "_") {
+			continue
+		}
+		if rule.Failed.ID != "" && e.ID == rule.Failed.ID {
+			continue
+		}
+		if e.IsDirectory {
+			if inRoot {
+				continue // never touch actor directories in library root
+			}
+		} else if !domain.IsVideo(e.Name) || e.Size < minSize {
+			continue
+		}
+		if !matchEntryCode(e.Name, normCode) {
+			continue
+		}
+		if !found || (!e.IsDirectory && (best.IsDirectory || e.Size > best.Size)) {
+			best, found = e, true
+		}
+	}
+	return best, found
+}
+
+func matchEntryCode(name, normCode string) bool {
+	if normCode == "" {
+		return false
+	}
+	parsed, ok := codeid.Parse(name)
+	if !ok {
+		return false
+	}
+	base, _ := releaseCode([]string{parsed})
+	if codeid.IsEquivalent(base, normCode) {
+		return true
+	}
+	if glued, ok := codeid.GluedSubtitleBase(base); ok && codeid.IsEquivalent(glued, normCode) {
+		return true
+	}
+	return false
 }

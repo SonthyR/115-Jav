@@ -1,9 +1,15 @@
 import { useState } from 'react'
-import { KeyRoundIcon, LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
+import { KeyRoundIcon, LoaderCircleIcon, LogOutIcon, RefreshCwIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { describeApiError } from '@/api/client'
-import { useJavDBAccount, useJavDBCaptcha, useLoginJavDB, type JavDBCaptcha } from '@/api/javdb'
+import {
+  useClearJavDBAccount,
+  useJavDBAccount,
+  useJavDBCaptcha,
+  useLoginJavDB,
+  type JavDBCaptcha
+} from '@/api/javdb'
 import { InlineError } from '@/components/error-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -26,6 +32,7 @@ export function JavDBSection() {
   const account = useJavDBAccount()
   const captchaRequest = useJavDBCaptcha()
   const login = useLoginJavDB()
+  const logout = useClearJavDBAccount()
   const [username, setUsername] = useState<string | null>(null)
   const [password, setPassword] = useState('')
   const [captchaOpen, setCaptchaOpen] = useState(false)
@@ -34,7 +41,7 @@ export function JavDBSection() {
   const [captchaError, setCaptchaError] = useState<string | null>(null)
 
   const currentUsername = username ?? account.data?.username ?? ''
-  const busy = account.isLoading || captchaRequest.isPending || login.isPending
+  const busy = account.isLoading || captchaRequest.isPending || login.isPending || logout.isPending
   const loggedIn = account.data?.logged_in === true
   const status = account.isLoading
     ? '正在读取…'
@@ -131,7 +138,32 @@ export function JavDBSection() {
         />
       </SettingRow>
 
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {account.data?.configured || loggedIn ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() =>
+              logout.mutate(undefined, {
+                onSuccess: () => {
+                  setUsername('')
+                  setPassword('')
+                  toast.success('已退出 JavDB 账号并切回匿名模式')
+                },
+                onError: error => toast.error(describeApiError(error))
+              })
+            }
+          >
+            {logout.isPending ? (
+              <LoaderCircleIcon className="animate-spin" />
+            ) : (
+              <LogOutIcon className="size-3.5" />
+            )}
+            退出并切回匿名
+          </Button>
+        ) : null}
         <Button
           type="button"
           size="sm"

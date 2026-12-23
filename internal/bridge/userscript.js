@@ -2,15 +2,17 @@
 // @name         115-JAV × JavDB 超级助手
 // @namespace    https://github.com/SonthyR/115-Jav
 // @version      __SCRIPT_VERSION__
-// @description  115-JAV 全功能 JavDB 伴侣：片库透视、多维筛选、自动翻页、悬停高清剧照预览、原地收藏夹/已看同步、本机播放器直连、字幕下载与一键挂载、Alt+K 速查、精准磁力/ED2K离线与实时整理雷达。
+// @description  115-JAV 全功能伴侣（适配 JavDB 与 ltxlib.dpdns.org）：片库透视、可排序磁力推荐与整表重排、防串番拦截、LTX 洗版筛选、剪贴板自动捕获一键推 115、本机播放器直连、字幕挂载、Alt+K 速查与实时整理雷达。
 // @match        *://javdb.com/*
 // @match        *://*.javdb.com/*
 // @match        *://javdb*.com/*
+// @match        *://ltxlib.dpdns.org/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
 // @grant        GM_addStyle
+// @grant        unsafeWindow
 // @connect      *
 // @updateURL    __SCRIPT_URL__
 // @downloadURL  __SCRIPT_URL__
@@ -55,13 +57,14 @@
     GM_setValue(KEY_PREFS, prefs)
   }
 
+  const IS_LTXLIB = /(^|\.)ltxlib\.dpdns\.org$/i.test(location.hostname)
   function isJavDBPage() {
     return (
       !!document.querySelector('.movie-list, .video-meta-panel, #magnets-content, .actor-section-name') ||
       /javdb/i.test(location.hostname)
     )
   }
-  if (!isJavDBPage()) return
+  if (!IS_LTXLIB && !isJavDBPage()) return
 
   GM_addStyle(`
     .j115-toast-stack {
@@ -180,12 +183,119 @@
       font-size: 11px; font-weight: 600;
     }
     .j115-magnet-tag.uc { background: #f59e0b; color: #18181b; }
+    .j115-magnet-tag.ltx { background: linear-gradient(135deg, #7c3aed, #a855f7); color: #fff; font-weight: 700; }
+    .j115-magnet-tag.mismatch { background: #dc2626; color: #fff; font-weight: 700; }
     .j115-magnet-tag.zh { background: #ef4444; color: #fff; }
     .j115-magnet-tag.hd { background: #3b82f6; color: #fff; }
     .j115-magnet-tag.bus { background: #8b5cf6; color: #fff; }
+    .j115-badge.ltx { background: #7c3aed; color: #fff; }
+    .j115-magnet-mismatch { opacity: 0.55; }
     .j115-magnet-tag.best {
       background: linear-gradient(135deg, #f59e0b, #fbbf24);
       color: #18181b; font-weight: 700; margin-left: 0; margin-right: 6px;
+    }
+    .j115-magnet-tag.rank {
+      background: rgba(255,255,255,0.12); color: #d4d4d8; border: 1px solid rgba(255,255,255,0.18);
+      font-weight: 700; margin-left: 0; margin-right: 6px;
+    }
+    .j115-magnet-sortbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      margin: 8px 0; padding: 7px 12px; border-radius: 8px;
+      background: #18181b; color: #e4e4e7; font-size: 12px; border: 1px solid rgba(255,255,255,0.12);
+    }
+    .j115-prio-list { display: flex; flex-direction: column; gap: 4px; width: 100%; margin-top: 6px; }
+    .j115-prio-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 5px 8px; border-radius: 7px; background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.08); font-size: 12px;
+    }
+    .j115-prio-num {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 18px; height: 18px; border-radius: 99px; font-size: 11px; font-weight: 700;
+      background: rgba(255,255,255,0.1); color: #a1a1aa;
+    }
+    .j115-prio-num.top { background: rgba(251,191,36,0.22); color: #fbbf24; }
+
+    .j115-ltx-bar {
+      width: 100%; box-sizing: border-box; margin: 0 0 12px;
+      padding: 8px 14px; border-radius: 10px;
+      background: rgba(24,24,27,0.95); backdrop-filter: blur(8px);
+      color: #f4f4f5; border: 1px solid rgba(168,85,247,0.4);
+      box-shadow: 0 6px 20px rgba(0,0,0,0.3);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px;
+    }
+    .j115-ltx-badges {
+      display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px 2px;
+    }
+    .j115-ltx-actions {
+      display: flex; flex-wrap: nowrap; gap: 6px; padding: 4px 8px 8px;
+    }
+    .card .actions.j115-ltx-grid {
+      display: grid !important;
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 6px !important;
+    }
+    .card .actions.j115-ltx-grid > .j115-ltx-actions {
+      grid-column: 1 / -1 !important;
+      order: -10 !important;
+      padding: 0 !important;
+    }
+    .j115-ltx-hero {
+      flex: 1 1 auto !important;
+      height: 36px !important;
+      padding: 0 12px !important;
+      font-size: 13px !important;
+      font-weight: 700 !important;
+      border-radius: 8px !important;
+      justify-content: center !important;
+      letter-spacing: 0.02em;
+    }
+    .j115-ltx-hero.secondary {
+      flex: 0 0 auto !important;
+      padding: 0 10px !important;
+      font-size: 12px !important;
+      font-weight: 600 !important;
+    }
+    .card .actions.j115-ltx-grid > .copy-group,
+    .card .actions.j115-ltx-grid > .copy-btn,
+    .card .actions.j115-ltx-grid > .add-btn {
+      grid-column: auto !important;
+      order: 0 !important;
+      min-width: 0 !important;
+      height: 30px !important;
+      font-size: 11px !important;
+      padding: 0 6px !important;
+      white-space: nowrap !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+    }
+    .card .actions.j115-ltx-grid > .copy-group {
+      padding: 0 !important;
+    }
+    .card .actions.j115-ltx-grid > .copy-group .copy-main {
+      min-width: 0 !important;
+      height: 30px !important;
+      padding: 0 6px !important;
+      font-size: 11px !important;
+      white-space: nowrap !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+    }
+    .card .actions.j115-ltx-grid > .copy-group .copy-multi {
+      height: 30px !important;
+      padding: 0 5px !important;
+      font-size: 11px !important;
+      flex-shrink: 0 !important;
+    }
+    .j115-clip-bar {
+      position: fixed; left: 18px; bottom: 18px; z-index: 999992; max-width: 440px;
+      padding: 10px 14px; border-radius: 12px;
+      background: rgba(24,24,27,0.96); backdrop-filter: blur(10px);
+      color: #fafafa; border: 1px solid rgba(168,85,247,0.55);
+      box-shadow: 0 14px 36px rgba(0,0,0,0.5);
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     .j115-magnet-best {
       border: 1px solid rgba(245,158,11,0.75) !important;
@@ -712,13 +822,15 @@
     const parts = []
     if (st.size_bytes > 0) parts.push(formatBytesShort(st.size_bytes))
     if (st.is_4k) parts.push('4K')
-    if (st.uncensored) parts.push('无码')
+    if (st.ltx) parts.push('LTX')
+    else if (st.uncensored) parts.push('无码')
     parts.push(st.chinese ? '中字' : '无字')
     return parts.join(' · ')
   }
 
   function isUpgradeWorthy(st) {
     const twoGB = 2 * 1024 * 1024 * 1024
+    if (parsePriorityOrder(prefs.magnetPref)[0] === 'ltx' && !st.ltx) return true
     return !st.chinese || (st.size_bytes > 0 && st.size_bytes < twoGB)
   }
 
@@ -743,7 +855,8 @@
         parts.push(`<span class="j115-badge size${low ? ' low' : ''}">${formatBytesShort(st.size_bytes)}</span>`)
       }
       if (st.is_4k) parts.push('<span class="j115-badge hd">4K</span>')
-      if (st.uncensored) parts.push('<span class="j115-badge uc">无码</span>')
+      if (st.ltx) parts.push('<span class="j115-badge ltx">✨ LTX</span>')
+      else if (st.uncensored) parts.push('<span class="j115-badge uc">无码</span>')
       if (st.chinese) parts.push('<span class="j115-badge zh">中字</span>')
       else parts.push('<span class="j115-badge nosub">无字</span>')
       if (st.upgrading) parts.push('<span class="j115-badge upgrading">🔄 洗版中</span>')
@@ -954,7 +1067,7 @@
           <option value="rating">⭐ 评分 ↓</option>
           <option value="date">📅 日期 ↓</option>
         </select>
-        <button type="button" class="j115-btn" data-act="load-more" title="连续加载后续 3 页并合并排序">📑 +3页</button>
+        <button type="button" class="j115-btn" data-act="load-more" title="一键连续加载后续全部页面（单次最多25页，加载中可随时点击停止）">📑 一键全载</button>
         <button type="button" class="j115-btn" data-act="toggle-lib"></button>
         <button type="button" class="j115-btn" data-act="only-lib"></button>
         <button type="button" class="j115-btn" data-act="hide-played"></button>
@@ -974,7 +1087,12 @@
       applyCardSort()
     })
     toolbarEl.querySelector('[data-act="load-more"]').addEventListener('click', () => {
-      loadMultiplePages(3)
+      if (pagerLoading) {
+        pagerAbort = true
+        updateLoadMoreButton()
+        return
+      }
+      loadAllPages(25)
     })
     updateLoadMoreButton()
 
@@ -1113,16 +1231,20 @@
       return
     }
     try {
-      const resp = await api('POST', '/api/bridge/states', {
-        items: targetEntries.map(e => ({ id: e.id, code: e.code }))
-      })
-      const items = resp?.items || []
-      items.forEach((st, idx) => {
-        const entry = targetEntries[idx]
-        if (!entry) return
-        entry.state = st
-        renderCardState(entry)
-      })
+      const chunkSize = 180
+      for (let offset = 0; offset < targetEntries.length; offset += chunkSize) {
+        const chunk = targetEntries.slice(offset, offset + chunkSize)
+        const resp = await api('POST', '/api/bridge/states', {
+          items: chunk.map(e => ({ id: e.id, code: e.code }))
+        })
+        const items = resp?.items || []
+        items.forEach((st, idx) => {
+          const entry = chunk[idx]
+          if (!entry) return
+          entry.state = st
+          renderCardState(entry)
+        })
+      }
       applyVisibilityFilter()
       applyCardSort()
     } catch (err) {
@@ -1134,6 +1256,7 @@
   // ---------- Auto Infinite Pager & Multi-Page Loader ----------
   let pagerInitialized = false
   let pagerLoading = false
+  let pagerAbort = false
   let nextPageUrl = undefined
   let loadedExtraPages = 0
   let pagerBanner = null
@@ -1155,16 +1278,21 @@
     if (!btn) return
     const next = ensureNextPageUrl()
     if (pagerLoading) {
-      btn.disabled = true
+      btn.disabled = pagerAbort
+      btn.classList.add('danger')
+      btn.textContent = pagerAbort
+        ? `⏹ 正在停止(+${loadedExtraPages}页)…`
+        : `⏹ 停止 (+${loadedExtraPages}页)`
       return
     }
+    btn.classList.remove('danger')
     if (!next) {
       btn.disabled = true
       btn.textContent = loadedExtraPages > 0 ? `📑 已全载(+${loadedExtraPages}页)` : '📑 无更多页'
       return
     }
     btn.disabled = false
-    btn.textContent = loadedExtraPages > 0 ? `📑 +3页 (已+${loadedExtraPages})` : '📑 +3页'
+    btn.textContent = loadedExtraPages > 0 ? `📑 继续全载(已+${loadedExtraPages}页)` : '📑 一键全载'
   }
 
   async function fetchAndAppendNextPage() {
@@ -1189,7 +1317,7 @@
     return added
   }
 
-  async function loadMultiplePages(count = 3) {
+  async function loadAllPages(maxPages = 25) {
     if (pagerLoading) return
     if (!ensureNextPageUrl()) {
       toast('已经是最后一页了', 'info')
@@ -1197,36 +1325,54 @@
       return
     }
     pagerLoading = true
-    const btn = toolbarEl?.querySelector('[data-act="load-more"]')
+    pagerAbort = false
+    updateLoadMoreButton()
     let totalAdded = 0
     let pagesDone = 0
     try {
-      for (let i = 0; i < count; i++) {
-        if (!ensureNextPageUrl()) break
-        if (btn) {
-          btn.disabled = true
-          btn.textContent = `📑 加载中 ${i + 1}/${count}…`
-        }
-        if (pagerBanner) pagerBanner.textContent = `正在批量加载第 ${i + 1}/${count} 页…`
+      for (let i = 0; i < maxPages; i++) {
+        if (pagerAbort || !ensureNextPageUrl()) break
+        updateLoadMoreButton()
+        if (pagerBanner) pagerBanner.textContent = `正在一键加载第 ${loadedExtraPages + 1} 页…`
         totalAdded += await fetchAndAppendNextPage()
         pagesDone++
-        if (i + 1 < count && ensureNextPageUrl()) {
-          await new Promise(r => setTimeout(r, 320))
+        updateLoadMoreButton()
+        // Sync library states & sort progressively every 3 pages so cards appear live.
+        if (pagesDone % 3 === 0) {
+          await scanListCards(false)
+        }
+        if (!pagerAbort && i + 1 < maxPages && ensureNextPageUrl()) {
+          const delay = 650 + Math.floor(Math.random() * 450)
+          await new Promise(r => setTimeout(r, delay))
         }
       }
       await scanListCards(false)
+      const reachedEnd = !ensureNextPageUrl()
       if (pagerBanner) {
-        pagerBanner.textContent = nextPageUrl ? `已累计额外加载 ${loadedExtraPages} 页` : '已到达最后一页'
+        pagerBanner.textContent = reachedEnd
+          ? `已全部加载完毕（共额外 +${loadedExtraPages} 页）`
+          : `已累计额外加载 ${loadedExtraPages} 页`
       }
-      toast(
-        `已额外加载 ${pagesDone} 页（+${totalAdded} 部）${prefs.sortBy !== 'default' ? '并已重排' : ''}`,
-        'ok'
-      )
+      if (pagerAbort) {
+        toast(`已停止加载：本次加载 ${pagesDone} 页（+${totalAdded} 部）`, 'info')
+      } else if (!reachedEnd) {
+        toast(
+          `已达单次安全上限 ${maxPages} 页（+${totalAdded} 部），如需更多可再点「继续全载」`,
+          'ok'
+        )
+      } else {
+        toast(
+          `已全载完成：共 +${pagesDone} 页（+${totalAdded} 部）${prefs.sortBy !== 'default' ? '并已重排' : ''}`,
+          'ok'
+        )
+      }
     } catch (err) {
-      toast(`加载下一页失败：${err.message}`, 'err')
+      if (pagesDone > 0) await scanListCards(false)
+      toast(`加载中断（已保留 +${pagesDone} 页）：${err.message}`, 'err')
       if (pagerBanner) pagerBanner.textContent = `加载下一页失败：${err.message}`
     } finally {
       pagerLoading = false
+      pagerAbort = false
       updateLoadMoreButton()
     }
   }
@@ -1290,9 +1436,115 @@
     return null
   }
 
-  function scoreMagnetRow(row, href, text) {
+  const DEFAULT_PRIORITY = ['sub', 'hd', 'ltx', 'uncensored', 'restored']
+  const PRIORITY_LABELS = {
+    ltx: '✨ LTX 破解',
+    sub: '中文字幕',
+    hd: '4K / 高清',
+    uncensored: '无码 / 破解',
+    restored: 'AI 超分修复'
+  }
+  const PRIORITY_SHORT = {
+    ltx: 'LTX',
+    sub: '中字',
+    hd: '4K/高清',
+    uncensored: '无码',
+    restored: 'AI修复'
+  }
+  const PRIORITY_PRESETS = [
+    { label: '✨ LTX优先', order: ['ltx', 'sub', 'hd', 'uncensored', 'restored'] },
+    { label: '中字优先', order: ['sub', 'hd', 'ltx', 'uncensored', 'restored'] },
+    { label: '无码优先', order: ['ltx', 'uncensored', 'sub', 'hd', 'restored'] }
+  ]
+  const RANK_WEIGHTS = [140, 75, 42, 22, 10]
+  let currentDetailCtx = null
+  let magnetSortMode = 'smart' // smart | raw
+
+  function parsePriorityOrder(raw) {
+    const s = String(raw || '').trim().toLowerCase()
+    if (!s || s === 'hd_sub') return ['sub', 'hd', 'ltx', 'uncensored', 'restored']
+    if (s === 'ltx') return ['ltx', 'sub', 'hd', 'uncensored', 'restored']
+    if (s === 'uncensored') return ['ltx', 'uncensored', 'sub', 'hd', 'restored']
+    if (s === 'restored') return ['ltx', 'restored', 'sub', 'hd', 'uncensored']
+    const valid = new Set(DEFAULT_PRIORITY)
+    const seen = new Set()
+    const out = []
+    for (const part of s.split(',')) {
+      const k = part.trim()
+      if (valid.has(k) && !seen.has(k)) {
+        seen.add(k)
+        out.push(k)
+      }
+    }
+    for (const fallback of DEFAULT_PRIORITY) {
+      if (!seen.has(fallback)) {
+        seen.add(fallback)
+        out.push(fallback)
+      }
+    }
+    return out
+  }
+
+  function formatPrioritySummary(raw) {
+    return parsePriorityOrder(raw).map(k => PRIORITY_SHORT[k] || k).join(' > ')
+  }
+
+  function updateMagnetPriority(nextOrder) {
+    const normalized = parsePriorityOrder(nextOrder.join(',')).join(',')
+    savePrefs({ magnetPref: normalized })
+    api('PUT', '/api/bridge/preferences', { magnet_prefer: normalized }).catch(() => {})
+    if (currentDetailCtx) {
+      enhanceMagnets(currentDetailCtx)
+    }
+    renderHud()
+    toast(`已同步排序：${formatPrioritySummary(normalized)}`, 'ok')
+  }
+
+  const NON_CODE_PREFIXES = new Set([
+    'CD', 'PT', 'HD', 'SD', 'MP', 'H', 'X', 'HEVC', 'AVC', 'AV', 'LTX', 'UTF', 'FPS', 'HDR'
+  ])
+
+  function isLtxName(name) {
+    const cleaned = String(name || '').replace(/(^|[^a-z0-9])ltx-\d{2,}($|[^a-z0-9])/gi, ' ')
+    return /(^|[^a-z0-9])(ltx(2(\.\d)?)?|jasna)($|[^a-z0-9])/i.test(cleaned)
+  }
+
+  function canonicalCode(raw) {
+    const s = String(raw || '').trim().toUpperCase()
+    if (!s) return ''
+    if (s.startsWith('FC2')) {
+      const digits = s.slice(3).replace(/\D+/g, '').replace(/^0+/, '')
+      return digits ? `FC2-${digits}` : ''
+    }
+    const idx = s.indexOf('-')
+    if (idx < 0) return s
+    const prefix = s.slice(0, idx)
+    const num = s.slice(idx + 1).replace(/^0+/, '') || '0'
+    return `${prefix}-${num}`
+  }
+
+  function isCodeMismatch(name, expectedCode) {
+    const want = canonicalCode(expectedCode)
+    if (!want) return false
+    const re = /(?:^|[^a-z0-9])(fc2[-_ ]?ppv[-_ ]?\d{5,7}|[a-z]{2,6}-\d{2,5})(?:$|[^a-z0-9])/gi
+    let match
+    let foundAny = false
+    while ((match = re.exec(String(name || ''))) !== null) {
+      const raw = match[1].toUpperCase()
+      const prefix = raw.split('-')[0]
+      if (NON_CODE_PREFIXES.has(prefix)) continue
+      foundAny = true
+      if (canonicalCode(raw) === want) return false
+    }
+    return foundAny
+  }
+
+  function scoreMagnetRow(row, href, text, expectedCode) {
     const isEd2k = /^ed2k:\/\//i.test(href)
     const hexMatch = href.match(/btih:([0-9a-fA-F]{40})/)
+    const titleEl = row.querySelector('.magnet-name .name, .name')
+    const nameText = (titleEl?.textContent || text || '').trim()
+    const isMismatch = isCodeMismatch(nameText, expectedCode)
     const tagText = Array.from(row.querySelectorAll('.tag, .tags span'))
       .map(el => (el.textContent || '').trim())
       .join(' ')
@@ -1301,74 +1553,54 @@
     const hasNameSub = /中字|字幕|-c\b|-ch\b|-uc\b|cnsub/i.test(text)
     const has4K = /4k|2160p/i.test(text)
     const hasHD = hasOfficialHD || has4K || /高清|1080p|\bhd\b|fhd/i.test(text)
-    const hasRestored = /restored|prob4|ai修复|去码/i.test(text)
-    const hasUncensored = hasRestored || /破解|無碼|无码|-uc\b|-u\b|leaked|流出/i.test(text)
+    const hasLtx = isLtxName(nameText) || isLtxName(text)
+    const hasRestored = /restored|prob4|chf3|iris\d|apo\d|ai修复|ai修復|去码/i.test(text)
+    const hasUncensored =
+      hasLtx || /破解|無碼|无码|-uc\b|-u\b|leaked|流出|(?:^|[^a-z0-9])wm(?:$|[^a-z0-9])/i.test(text)
 
     let score = 0
     const reasons = []
-    const mode = prefs.magnetPref || 'hd_sub'
 
-    if (mode === 'uncensored') {
-      if (hasUncensored) {
-        score += 65
-        reasons.push(hasRestored ? 'AI修复' : '无码')
-      }
-      if (hasOfficialSub) {
-        score += 45
-        reasons.push('中字')
-      } else if (hasNameSub) {
-        score += 32
-        reasons.push('中字')
-      }
-      if (hasOfficialHD || has4K) {
-        score += has4K ? 38 : 30
-        reasons.push(has4K ? '4K' : '高清')
-      } else if (hasHD) {
-        score += 18
-        reasons.push('高清')
-      }
-    } else if (mode === 'restored') {
-      if (hasRestored) {
-        score += 80
-        reasons.push('AI修复')
-      } else if (hasUncensored) {
-        score += 40
-        reasons.push('无码')
-      }
-      if (hasOfficialSub) {
-        score += 45
-        reasons.push('中字')
-      } else if (hasNameSub) {
-        score += 30
-        reasons.push('中字')
-      }
-      if (hasOfficialHD || has4K) {
-        score += has4K ? 38 : 28
-        reasons.push(has4K ? '4K' : '高清')
-      } else if (hasHD) {
-        score += 18
-        reasons.push('高清')
-      }
+    if (isMismatch) {
+      score = -1000
+      reasons.push('疑似串番')
     } else {
-      // hd_sub: 高清中字正片优先
-      if (hasOfficialSub) {
-        score += 65
-        reasons.push('中字')
-      } else if (hasNameSub) {
-        score += 45
-        reasons.push('中字')
-      }
-      if (hasOfficialHD || has4K) {
-        score += has4K ? 45 : 35
-        reasons.push(has4K ? '4K' : '高清')
-      } else if (hasHD) {
-        score += 20
-        reasons.push('高清')
-      }
-      if (hasUncensored) {
-        score += 12
-        reasons.push(hasRestored ? 'AI修复' : '无码')
-      }
+      const order = parsePriorityOrder(prefs.magnetPref)
+      order.forEach((key, idx) => {
+        const w = RANK_WEIGHTS[idx] || 10
+        if (key === 'ltx') {
+          if (hasLtx) {
+            score += w
+            reasons.push('LTX')
+          }
+        } else if (key === 'sub') {
+          if (hasOfficialSub) {
+            score += w
+            reasons.push('中字')
+          } else if (hasNameSub) {
+            score += Math.floor((w * 85) / 100)
+            reasons.push('中字')
+          }
+        } else if (key === 'hd') {
+          if (has4K) {
+            score += w
+            reasons.push('4K')
+          } else if (hasOfficialHD || hasHD) {
+            score += Math.floor((w * 80) / 100)
+            reasons.push('高清')
+          }
+        } else if (key === 'uncensored') {
+          if (hasUncensored) {
+            score += w
+            if (!hasLtx) reasons.push('无码')
+          }
+        } else if (key === 'restored') {
+          if (!hasLtx && hasRestored) {
+            score += w
+            reasons.push('AI修复')
+          }
+        }
+      })
     }
 
     let sizeGB = 0
@@ -1383,25 +1615,28 @@
       else if (unit === 'KB') sizeGB = val / (1024 * 1024)
       sizeLabel = `${sizeMatch[1]}${unit}`
     }
-    if (sizeGB >= 3 && sizeGB <= 12) score += 30
-    else if (sizeGB > 12 && sizeGB <= 25) score += 20
-    else if (sizeGB >= 2 && sizeGB < 3) score += 10
-    else if (sizeGB >= 1 && sizeGB < 2) score -= 15
-    else if (sizeGB > 0 && sizeGB < 1) score -= 65
-    else if (sizeGB > 30) score -= 35
+    if (!isMismatch) {
+      if (sizeGB >= 3 && sizeGB <= 14) score += 30
+      else if (sizeGB > 14 && sizeGB <= 22) score += 15
+      else if (sizeGB >= 2 && sizeGB < 3) score += 10
+      else if (sizeGB >= 1 && sizeGB < 2) score -= 15
+      else if (sizeGB > 0 && sizeGB < 1) score -= 65
+      else if (sizeGB > 22 && sizeGB <= 30) score -= 15
+      else if (sizeGB > 30) score -= 45
 
-    const fileMatch = text.match(/(\d+)\s*(?:個文件|个文件|files?)/i)
-    if (fileMatch) {
-      const n = Number(fileMatch[1]) || 0
-      if (n >= 1 && n <= 3) score += 15
-      else if (n >= 4 && n <= 6) score += 5
-      else if (n >= 7 && n <= 10) score -= 15
-      else if (n >= 11 && n <= 20) score -= 40
-      else if (n > 20) score -= 75
-    } else {
-      score += 15
+      const fileMatch = text.match(/(\d+)\s*(?:個文件|个文件|files?)/i)
+      if (fileMatch) {
+        const n = Number(fileMatch[1]) || 0
+        if (n >= 1 && n <= 3) score += 15
+        else if (n >= 4 && n <= 6) score += 5
+        else if (n >= 7 && n <= 10) score -= 15
+        else if (n >= 11 && n <= 20) score -= 40
+        else if (n > 20) score -= 75
+      } else {
+        score += 15
+      }
+      if (/合集|打包|預告|预告|sample|promo/i.test(text)) score -= 50
     }
-    if (/合集|打包|預告|预告|sample|promo/i.test(text)) score -= 50
 
     const summary = [...reasons.slice(0, 2), sizeLabel].filter(Boolean).join('·')
     return {
@@ -1409,6 +1644,8 @@
       href,
       hash: hexMatch && !isEd2k ? hexMatch[1].toLowerCase() : '',
       isEd2k,
+      isLtx: hasLtx,
+      isMismatch,
       score,
       sizeGB,
       sizeLabel,
@@ -1416,7 +1653,7 @@
     }
   }
 
-  async function pickBestMagnetFromDetailUrl(detailUrl) {
+  async function pickBestMagnetFromDetailUrl(detailUrl, expectedCode) {
     if (!detailUrl) return null
     const resp = await fetch(detailUrl, { credentials: 'same-origin' })
     if (!resp.ok) return null
@@ -1432,18 +1669,19 @@
       const hexMatch = href.match(/btih:([0-9a-fA-F]{40})/)
       const b32Match = href.match(/btih:([A-Za-z2-7]{32})/)
       if (!isEd2k && !hexMatch && !b32Match) continue
-      scored.push(scoreMagnetRow(row, href, row.textContent || ''))
+      scored.push(scoreMagnetRow(row, href, row.textContent || '', expectedCode))
     }
-    if (!scored.length) return null
-    scored.sort((a, b) => b.score - a.score || b.sizeGB - a.sizeGB)
-    return scored[0]
+    const valid = scored.filter(item => !item.isMismatch)
+    if (!valid.length) return null
+    valid.sort((a, b) => b.score - a.score || b.sizeGB - a.sizeGB)
+    return valid[0]
   }
 
   async function submitBestOffline(entry, onStage) {
     let best = null
     if (entry.href) {
       try {
-        best = await pickBestMagnetFromDetailUrl(entry.href)
+        best = await pickBestMagnetFromDetailUrl(entry.href, entry.code)
       } catch (_) {
         best = null
       }
@@ -1462,7 +1700,7 @@
     let best = null
     if (entry.href) {
       try {
-        best = await pickBestMagnetFromDetailUrl(entry.href)
+        best = await pickBestMagnetFromDetailUrl(entry.href, entry.code)
       } catch (_) {
         best = null
       }
@@ -1482,27 +1720,38 @@
   }
 
   function enhanceMagnets(detail) {
+    currentDetailCtx = detail
     const container = document.querySelector('#magnets-content')
     const rows = Array.from(document.querySelectorAll('#magnets-content .item'))
     const scored = []
-    for (const row of rows) {
+    rows.forEach((row, idx) => {
+      if (row.dataset.j115OrigIdx === undefined) {
+        row.dataset.j115OrigIdx = String(idx)
+      }
       const found = extractRowLink(row)
-      if (!found || !found.href) continue
+      if (!found || !found.href) return
       const href = found.href.trim()
       const isEd2k = /^ed2k:\/\//i.test(href)
       const hexMatch = href.match(/btih:([0-9a-fA-F]{40})/)
       const b32Match = href.match(/btih:([A-Za-z2-7]{32})/)
-      if (!isEd2k && !hexMatch && !b32Match) continue
+      if (!isEd2k && !hexMatch && !b32Match) return
       const text = row.textContent || ''
-      scored.push(scoreMagnetRow(row, href, text))
+      const item = scoreMagnetRow(row, href, text, detail.code)
+      item.origIdx = Number(row.dataset.j115OrigIdx || idx)
+      scored.push(item)
 
-      if (row.dataset.j115Bound) continue
+      if (row.dataset.j115Bound) return
       row.dataset.j115Bound = '1'
 
       const nameArea = row.querySelector('.magnet-name, .name') || found.anchor
       const tags = []
-      if (/破解|無碼破解|无码破解|-uc\b|leaked/i.test(text)) tags.push('<span class="j115-magnet-tag uc">破解</span>')
-      if (/中字|字幕|-c\b|-ch\b/i.test(text)) tags.push('<span class="j115-magnet-tag zh">中字</span>')
+      if (item.isMismatch) {
+        row.classList.add('j115-magnet-mismatch')
+        tags.push('<span class="j115-magnet-tag mismatch">⚠️ 疑似串番</span>')
+      }
+      if (item.isLtx) tags.push('<span class="j115-magnet-tag ltx">✨ LTX</span>')
+      else if (/破解|無碼破解|无码破解|-uc\b|leaked/i.test(text)) tags.push('<span class="j115-magnet-tag uc">破解</span>')
+      if (/中字|字幕|-c\b|-ch\b|-uc\b/i.test(text)) tags.push('<span class="j115-magnet-tag zh">中字</span>')
       if (/4k|2160p/i.test(text)) tags.push('<span class="j115-magnet-tag hd">4K</span>')
       if (tags.length) {
         const holder = document.createElement('span')
@@ -1536,23 +1785,71 @@
       })
       const target = row.querySelector('.buttons, .magnet-links') || found.anchor.parentElement
       target.appendChild(btn)
-    }
+    })
 
     if (!scored.length) return null
     for (const item of scored) {
       item.row.classList.remove('j115-magnet-best')
       item.row.querySelectorAll('.j115-best-badge').forEach(el => el.remove())
     }
-    scored.sort((a, b) => b.score - a.score || b.sizeGB - a.sizeGB)
-    const best = scored[0]
-    best.row.classList.add('j115-magnet-best')
-    const badgeTarget = best.row.querySelector('.magnet-name, .name') || best.row
-    const badge = document.createElement('span')
-    badge.className = 'j115-magnet-tag best j115-best-badge'
-    badge.textContent = '🏆 推荐推 115'
-    badgeTarget.insertBefore(badge, badgeTarget.firstChild)
-    if (container && best.row.parentNode === container && container.firstChild !== best.row) {
-      container.insertBefore(best.row, container.firstChild)
+
+    const sorted = [...scored].sort((a, b) => b.score - a.score || b.sizeGB - a.sizeGB || a.origIdx - b.origIdx)
+    const best = sorted.find(item => !item.isMismatch) || null
+
+    if (container) {
+      let sortbar = document.querySelector('.j115-magnet-sortbar')
+      if (!sortbar) {
+        sortbar = document.createElement('div')
+        sortbar.className = 'j115-magnet-sortbar'
+        container.parentNode.insertBefore(sortbar, container)
+      }
+      const summary = formatPrioritySummary(prefs.magnetPref)
+      sortbar.innerHTML = `
+        <span>⚡ ${magnetSortMode === 'smart' ? `已按「<strong>${escapeHtml(summary)}</strong>」智能重排` : '当前显示 JavDB 原始顺序'}</span>
+        <span style="display:flex;gap:6px;align-items:center;">
+          <button type="button" class="j115-btn xs" data-toggle-sort>${magnetSortMode === 'smart' ? '恢复原序' : '智能重排'}</button>
+          <button type="button" class="j115-btn xs gold" data-open-prio>⚙️ 调整顺序</button>
+        </span>
+      `
+      sortbar.querySelector('[data-toggle-sort]').addEventListener('click', () => {
+        magnetSortMode = magnetSortMode === 'smart' ? 'raw' : 'smart'
+        enhanceMagnets(detail)
+      })
+      sortbar.querySelector('[data-open-prio]').addEventListener('click', () => {
+        hudTab = 'settings'
+        hudOpen = true
+        renderHud()
+      })
+
+      const displayList =
+        magnetSortMode === 'smart'
+          ? sorted
+          : [...scored].sort((a, b) => a.origIdx - b.origIdx)
+      for (const item of displayList) {
+        if (item.row.parentNode === container) {
+          container.appendChild(item.row)
+        }
+      }
+    }
+
+    let validRank = 0
+    for (const item of sorted) {
+      if (item.isMismatch) continue
+      validRank++
+      if (validRank === 1) {
+        item.row.classList.add('j115-magnet-best')
+        const badgeTarget = item.row.querySelector('.magnet-name, .name') || item.row
+        const badge = document.createElement('span')
+        badge.className = 'j115-magnet-tag best j115-best-badge'
+        badge.textContent = '🏆 #1 推荐推 115'
+        badgeTarget.insertBefore(badge, badgeTarget.firstChild)
+      } else if (validRank <= 3 && magnetSortMode === 'smart') {
+        const badgeTarget = item.row.querySelector('.magnet-name, .name') || item.row
+        const badge = document.createElement('span')
+        badge.className = 'j115-magnet-tag rank j115-best-badge'
+        badge.textContent = `#${validRank}`
+        badgeTarget.insertBefore(badge, badgeTarget.firstChild)
+      }
     }
     return best
   }
@@ -2211,13 +2508,33 @@
               </label>`
               )
               .join('')}
-            <div class="j115-hud-row">
-              <span>最佳资源偏好</span>
-              <select class="j115-select" data-magnet-pref>
-                <option value="hd_sub" ${(prefs.magnetPref || 'hd_sub') === 'hd_sub' ? 'selected' : ''}>高清中字正片优先</option>
-                <option value="uncensored" ${prefs.magnetPref === 'uncensored' ? 'selected' : ''}>无码/破解优先</option>
-                <option value="restored" ${prefs.magnetPref === 'restored' ? 'selected' : ''}>AI修复(restored)优先</option>
-              </select>
+            <div class="j115-hud-row" style="flex-direction:column;align-items:stretch;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                <span>磁力推荐优先级排序</span>
+                <span style="display:flex;gap:4px;">
+                  ${PRIORITY_PRESETS.map(
+                    (p, idx) =>
+                      `<button type="button" class="j115-btn xs" data-prio-preset="${idx}">${p.label}</button>`
+                  ).join('')}
+                </span>
+              </div>
+              <div class="j115-prio-list">
+                ${parsePriorityOrder(prefs.magnetPref)
+                  .map(
+                    (key, idx, arr) => `
+                  <div class="j115-prio-item">
+                    <span style="display:flex;align-items:center;gap:6px;">
+                      <span class="j115-prio-num${idx === 0 ? ' top' : ''}">${idx + 1}</span>
+                      <span>${PRIORITY_LABELS[key] || key}</span>
+                    </span>
+                    <span style="display:flex;gap:3px;">
+                      <button type="button" class="j115-btn xs" data-prio-move="${idx}:-1" ${idx === 0 ? 'disabled' : ''}>↑</button>
+                      <button type="button" class="j115-btn xs" data-prio-move="${idx}:1" ${idx === arr.length - 1 ? 'disabled' : ''}>↓</button>
+                    </span>
+                  </div>`
+                  )
+                  .join('')}
+              </div>
             </div>
             <div class="j115-hud-row">
               <span>本机播放器协议</span>
@@ -2240,11 +2557,24 @@
             applyVisibilityFilter()
           })
         })
-        body.querySelector('[data-magnet-pref]').addEventListener('change', e => {
-          const next = e.target.value
-          savePrefs({ magnetPref: next })
-          api('PUT', '/api/bridge/preferences', { magnet_prefer: next }).catch(() => {})
-          toast('已切换并同步最佳资源偏好，刷新详情页生效', 'ok')
+        body.querySelectorAll('[data-prio-preset]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const preset = PRIORITY_PRESETS[Number(btn.getAttribute('data-prio-preset'))]
+            if (preset) updateMagnetPriority(preset.order)
+          })
+        })
+        body.querySelectorAll('[data-prio-move]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const [idxStr, deltaStr] = (btn.getAttribute('data-prio-move') || '').split(':')
+            const idx = Number(idxStr)
+            const delta = Number(deltaStr)
+            const order = parsePriorityOrder(prefs.magnetPref)
+            const target = idx + delta
+            if (target < 0 || target >= order.length) return
+            const [moved] = order.splice(idx, 1)
+            order.splice(target, 0, moved)
+            updateMagnetPriority(order)
+          })
         })
         body.querySelector('[data-player]').addEventListener('change', e => {
           savePrefs({ externalPlayer: e.target.value })
@@ -2341,17 +2671,788 @@
     }
   })
 
+  // ---------- Jasna-LTX (ltxlib.dpdns.org) Native Adapter ----------
+  const ltxStateCache = new Map()
+  const ltxCards = new Map() // Element -> { card, code, state }
+  const ltxFilter = { hideLtx: false, onlyUpgradeable: false, hideLib: false, hidePlayed: false }
+  const LTX_BATCH_MAX = 15
+  const LTX_EXPAND_MAX_STEPS = 25
+  const LTX_EXPAND_MAX_CARDS = 420
+  const ltxBatch = { running: false, abort: false, done: 0, total: 0, statusText: '' }
+  const ltxExpand = { running: false, abort: false, statusText: '' }
+  let lastClipLink = null // { url, code, ts }
+  let clipBarTimer = 0
+
+  function extractCodeFromText(text) {
+    const m = String(text || '').match(/(?:^|[^a-z0-9])(fc2[-_ ]?ppv[-_ ]?\d{5,7}|[a-z]{2,6}-\d{2,5})(?:$|[^a-z0-9])/i)
+    if (!m) return ''
+    const raw = m[1].toUpperCase().replace(/\s+/g, '-')
+    const prefix = raw.split('-')[0]
+    if (NON_CODE_PREFIXES.has(prefix)) return ''
+    return raw
+  }
+
+  function extractDirectLinkFromElement(root) {
+    if (!root) return ''
+    const a = root.querySelector('a[href^="magnet:"], a[href^="ed2k://"]')
+    if (a) return (a.getAttribute('href') || '').trim()
+    const clipEl = root.querySelector('[data-clipboard-text^="magnet:"], [data-clipboard-text^="ed2k://"]')
+    if (clipEl) return (clipEl.getAttribute('data-clipboard-text') || '').trim()
+    const text = root.textContent || ''
+    const m = text.match(/(?:magnet:\?[^\s"'<>]+|ed2k:\/\/\|file\|[^\s"'<>]+)/i)
+    return m ? m[0].trim() : ''
+  }
+
+  function showClipboardPushBar(url, codeHint) {
+    const code = codeHint || extractCodeFromText(url) || ''
+    const isEd2k = /^ed2k:\/\//i.test(url)
+    const st = code ? ltxStateCache.get(code.toUpperCase()) : null
+    const inLib = st && st.state === 'library'
+    let bar = document.querySelector('.j115-clip-bar')
+    if (bar) bar.remove()
+    bar = document.createElement('div')
+    bar.className = 'j115-clip-bar'
+    bar.innerHTML = `
+      <span style="font-weight:600;color:#c084fc;">✨ 捕获 ${isEd2k ? 'ED2K' : '磁力'}${code ? ` · ${escapeHtml(code)}` : ''}</span>
+      ${inLib ? `<button type="button" class="j115-btn xs gold" data-clip-act="upgrade">🔄 一键洗成 LTX</button>` : ''}
+      <button type="button" class="j115-btn xs blue" data-clip-act="offline">⚡ 推到 115</button>
+      <button type="button" class="j115-btn xs" data-clip-act="close">✕</button>
+    `
+    bar.querySelector('[data-clip-act="close"]').addEventListener('click', () => bar.remove())
+    const runAction = async (mode, btn) => {
+      btn.disabled = true
+      const orig = btn.textContent
+      btn.textContent = '提交中…'
+      try {
+        if (mode === 'upgrade' && code) {
+          await api('POST', '/api/bridge/upgrade', { code, url, ltx: true, note: 'Jasna-LTX 库洗成 LTX' })
+          toast(`${code} 已推送洗成 LTX，新版入库后自动回收旧版并补中字`, 'ok')
+        } else if (code) {
+          await api('POST', '/api/bridge/offline', { code, url, ltx: true })
+          toast(`${code} 已推送到 115 离线`, 'ok')
+        } else {
+          await api('POST', '/api/bridge/manual', { urls: [url] })
+          toast('已推送到 115 手动离线队列', 'ok')
+        }
+        refreshHud()
+        bar.remove()
+      } catch (err) {
+        toast(`推送失败：${err.message}`, 'err')
+        btn.disabled = false
+        btn.textContent = orig
+      }
+    }
+    const upBtn = bar.querySelector('[data-clip-act="upgrade"]')
+    if (upBtn) upBtn.addEventListener('click', () => runAction('upgrade', upBtn))
+    const offBtn = bar.querySelector('[data-clip-act="offline"]')
+    offBtn.addEventListener('click', () => runAction('offline', offBtn))
+    document.body.appendChild(bar)
+    clearTimeout(clipBarTimer)
+    clipBarTimer = setTimeout(() => {
+      if (bar.parentNode) bar.remove()
+    }, 15000)
+  }
+
+  let pendingClipResolver = null
+
+  function handleCapturedClipText(rawText) {
+    const str = String(rawText || '').trim()
+    if (!/^(?:magnet:\?|ed2k:\/\/)/i.test(str)) return false
+    const code = extractCodeFromText(str) || extractCodeFromText(location.pathname)
+    lastClipLink = { url: str, code, ts: Date.now() }
+    if (pendingClipResolver) {
+      const resolve = pendingClipResolver
+      pendingClipResolver = null
+      resolve(str)
+      return true // consumed silently; skip OS clipboard write so desktop 115 doesn't pop up
+    }
+    showClipboardPushBar(str, code)
+    return false
+  }
+
+  function installLtxClipboardHook() {
+    const targets = [navigator.clipboard]
+    try {
+      if (typeof unsafeWindow !== 'undefined' && unsafeWindow?.navigator?.clipboard && unsafeWindow.navigator.clipboard !== navigator.clipboard) {
+        targets.push(unsafeWindow.navigator.clipboard)
+      }
+    } catch (_) {}
+    for (const clip of targets) {
+      if (!clip || typeof clip.writeText !== 'function' || clip.__j115Hooked) continue
+      const origWrite = clip.writeText.bind(clip)
+      clip.__j115Hooked = true
+      clip.writeText = function (text) {
+        if (handleCapturedClipText(text)) {
+          return Promise.resolve()
+        }
+        return origWrite(text)
+      }
+    }
+    document.addEventListener('copy', e => {
+      const sel = String(window.getSelection?.() || '').trim()
+      if (sel && handleCapturedClipText(sel)) {
+        e.preventDefault()
+      }
+    })
+  }
+
+  function grabLinkViaCardCopyButton(card) {
+    return new Promise(resolve => {
+      const copyBtn = card.querySelector('.copy-main, .copy-btn')
+      if (!copyBtn) {
+        resolve('')
+        return
+      }
+      let settled = false
+      const done = val => {
+        if (settled) return
+        settled = true
+        pendingClipResolver = null
+        resolve(val || '')
+      }
+      pendingClipResolver = done
+      setTimeout(() => done(''), 450)
+      try {
+        copyBtn.click()
+      } catch (_) {
+        done('')
+      }
+    })
+  }
+
+  function getUpgradeableLtxEntries() {
+    const out = []
+    for (const entry of ltxCards.values()) {
+      if (!document.contains(entry.card)) continue
+      const st = entry.state
+      if (st && st.state === 'library' && !st.ltx && !st.upgrading) {
+        out.push(entry)
+      }
+    }
+    return out
+  }
+
+  function isRiskControlError(msg) {
+    return /429|401|403|频繁|限流|风控|停用|失效|未登录|登录|配额|quota|too many|rate/i.test(String(msg || ''))
+  }
+
+  async function ltxBatchSleep(ms, labelPrefix) {
+    const end = Date.now() + ms
+    while (Date.now() < end) {
+      if (ltxBatch.abort) return false
+      const left = Math.max(1, Math.ceil((end - Date.now()) / 1000))
+      ltxBatch.statusText = `${labelPrefix} ${left}s…`
+      ensureLtxToolbar()
+      await new Promise(r => setTimeout(r, Math.min(500, Math.max(50, end - Date.now()))))
+    }
+    return !ltxBatch.abort
+  }
+
+  async function runLtxBatchUpgrade() {
+    if (ltxBatch.running) {
+      ltxBatch.abort = true
+      ltxBatch.statusText = '正在安全停止…'
+      ensureLtxToolbar()
+      return
+    }
+    const candidates = getUpgradeableLtxEntries()
+    if (!candidates.length) {
+      toast('当前页没有可洗成 LTX 的已入库影片（如列表还有下一页可先翻页/滚动加载）', 'info')
+      return
+    }
+    const batch = candidates.slice(0, LTX_BATCH_MAX)
+    const capTip =
+      candidates.length > LTX_BATCH_MAX
+        ? `（本页共 ${candidates.length} 部可洗，为防风控单批上限 ${LTX_BATCH_MAX} 部，完成后可再点继续下一批）\n`
+        : ''
+    const confirmed = window.confirm(
+      `确定将当前页库内已有的 ${batch.length} 部非 LTX 影片一键洗成 LTX？\n${capTip}\n` +
+        `风控保护已开启：\n` +
+        `• 每部随机间隔 5~9 秒，静默取链不弹 115 客户端\n` +
+        `• 每 5 部自动冷却 15~22 秒\n` +
+        `• 连续出错 2 次或遇限流/鉴权异常立即自动熔断\n` +
+        `• 过程可随时点击「⏹ 停止」中止`
+    )
+    if (!confirmed) return
+
+    ltxBatch.running = true
+    ltxBatch.abort = false
+    ltxBatch.done = 0
+    ltxBatch.total = batch.length
+    ltxBatch.statusText = '准备启动…'
+    ensureLtxToolbar()
+
+    let okCount = 0
+    let failCount = 0
+    let consecutiveFails = 0
+    let breakerReason = ''
+
+    try {
+      for (let i = 0; i < batch.length; i++) {
+        if (ltxBatch.abort) break
+        const entry = batch[i]
+        const { card, code } = entry
+        ltxBatch.statusText = `正在提交 ${code} (${i + 1}/${batch.length})…`
+        ensureLtxToolbar()
+
+        try {
+          let link = extractDirectLinkFromElement(card)
+          if (!link) {
+            link = await grabLinkViaCardCopyButton(card)
+          }
+          if (!link) {
+            throw new Error(`${code} 未能读取到 ED2K/磁力链接，已跳过避免误洗`)
+          }
+          await api('POST', '/api/bridge/upgrade', {
+            code,
+            url: link,
+            ltx: true,
+            note: 'Jasna-LTX 批量洗成 LTX'
+          })
+          entry.state.upgrading = true
+          okCount++
+          consecutiveFails = 0
+          ltxBatch.done = i + 1
+          renderLtxCard(entry)
+          ensureLtxToolbar()
+          refreshHud()
+        } catch (err) {
+          failCount++
+          consecutiveFails++
+          ltxBatch.done = i + 1
+          const msg = err?.message || String(err)
+          if (isRiskControlError(msg)) {
+            breakerReason = `触发风控保护已自动熔断：${msg}`
+            break
+          }
+          if (consecutiveFails >= 2) {
+            breakerReason = `连续失败 2 次已自动熔断（最近错误：${msg}）`
+            break
+          }
+          toast(`${code} 跳过：${msg}`, 'err')
+        }
+
+        if (!ltxBatch.abort && i + 1 < batch.length) {
+          const isWaveBreak = (i + 1) % 5 === 0
+          const delay = isWaveBreak
+            ? 15000 + Math.floor(Math.random() * 7000)
+            : 5000 + Math.floor(Math.random() * 4000)
+          const label = isWaveBreak ? '防风控波次冷却' : `防风控间隔 (${okCount}/${batch.length})`
+          const keepGoing = await ltxBatchSleep(delay, label)
+          if (!keepGoing) break
+        }
+      }
+    } finally {
+      const wasAborted = ltxBatch.abort
+      ltxBatch.running = false
+      ltxBatch.abort = false
+      ltxBatch.done = 0
+      ltxBatch.total = 0
+      ltxBatch.statusText = ''
+      ensureLtxToolbar()
+      refreshHud()
+
+      if (breakerReason) {
+        toast(`${breakerReason}（此前已成功提交 ${okCount} 部）`, 'err')
+      } else if (wasAborted) {
+        toast(`已手动停止：成功提交 ${okCount} 部${failCount ? `，失败 ${failCount} 部` : ''}`, 'info')
+      } else {
+        const remaining = getUpgradeableLtxEntries().length
+        const tail = remaining > 0 ? `；本页还有 ${remaining} 部待洗，可稍后再点继续` : ''
+        toast(
+          `批量洗成 LTX 完成：成功 ${okCount} 部${failCount ? `，失败 ${failCount} 部` : ''}${tail}`,
+          failCount && !okCount ? 'err' : 'ok'
+        )
+      }
+    }
+  }
+
+  function findLtxScrollContainers() {
+    const out = []
+    const cardParent = document.querySelector('.card, .ssr-card')?.parentElement
+    const candidates = [
+      document.querySelector('main.main'),
+      document.querySelector('.main'),
+      document.querySelector('main'),
+      cardParent?.parentElement,
+      document.scrollingElement || document.documentElement
+    ]
+    const seen = new Set()
+    for (const el of candidates) {
+      if (!el || seen.has(el)) continue
+      seen.add(el)
+      if (
+        el === document.scrollingElement ||
+        el === document.documentElement ||
+        el.scrollHeight > el.clientHeight + 40
+      ) {
+        out.push(el)
+      }
+    }
+    return out
+  }
+
+  function clickLtxLoadMoreIfPresent() {
+    const btns = document.querySelectorAll('main button, .main button, .load-more, [class*="load-more"], [class*="loadMore"]')
+    for (const btn of btns) {
+      if (btn.closest('.j115-ltx-bar, .j115-hud, .card, .ssr-card')) continue
+      if (btn.disabled) continue
+      const txt = (btn.textContent || '').trim()
+      if (/^(加载更多|显示更多|更多|load\s*more)/i.test(txt)) {
+        btn.click()
+        return true
+      }
+    }
+    return false
+  }
+
+  function scrollLtxToBottom() {
+    for (const el of findLtxScrollContainers()) {
+      try {
+        el.scrollTop = el.scrollHeight
+      } catch (_) {}
+    }
+    try {
+      window.scrollTo(0, document.documentElement.scrollHeight)
+    } catch (_) {}
+    const cards = document.querySelectorAll('.card, .ssr-card')
+    const last = cards[cards.length - 1]
+    if (last) {
+      const target = last.nextElementSibling || last
+      try {
+        target.scrollIntoView({ block: 'end' })
+      } catch (_) {}
+    }
+    clickLtxLoadMoreIfPresent()
+  }
+
+  function scrollLtxToTop() {
+    for (const el of findLtxScrollContainers()) {
+      try {
+        el.scrollTo({ top: 0, behavior: 'smooth' })
+      } catch (_) {
+        try {
+          el.scrollTop = 0
+        } catch (_) {}
+      }
+    }
+    try {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } catch (_) {}
+  }
+
+  async function runLtxExpandAll() {
+    if (ltxExpand.running) {
+      ltxExpand.abort = true
+      ltxExpand.statusText = '正在停止展开…'
+      ensureLtxToolbar()
+      return
+    }
+    if (ltxBatch.running) {
+      toast('批量洗版进行中，请先等待完成或停止后再展开', 'info')
+      return
+    }
+
+    const startCount = document.querySelectorAll('.card, .ssr-card').length
+    ltxExpand.running = true
+    ltxExpand.abort = false
+    ltxExpand.statusText = `正在展开全部卡片（当前 ${startCount} 部）…`
+    ensureLtxToolbar()
+
+    let idleRounds = 0
+    let steps = 0
+    let hitCap = false
+    let prevCount = startCount
+
+    try {
+      while (!ltxExpand.abort && steps < LTX_EXPAND_MAX_STEPS) {
+        if (prevCount >= LTX_EXPAND_MAX_CARDS) {
+          hitCap = true
+          break
+        }
+        steps++
+        scrollLtxToBottom()
+
+        // Wait with human-like pacing and watch for new cards to render.
+        const waitMs = 950 + Math.floor(Math.random() * 450)
+        const end = Date.now() + waitMs
+        while (Date.now() < end && !ltxExpand.abort) {
+          await new Promise(r => setTimeout(r, 150))
+        }
+        if (ltxExpand.abort) break
+
+        const nowCount = document.querySelectorAll('.card, .ssr-card').length
+        if (nowCount > prevCount) {
+          prevCount = nowCount
+          idleRounds = 0
+          ltxExpand.statusText = `正在展开（已载 ${nowCount} 部）…`
+          await scanLtxCards(false)
+        } else {
+          idleRounds++
+          ltxExpand.statusText = `检测底部中 (${idleRounds}/3 · 已载 ${nowCount} 部)…`
+          ensureLtxToolbar()
+          if (idleRounds >= 3) break
+        }
+      }
+      await scanLtxCards(false)
+    } finally {
+      const aborted = ltxExpand.abort
+      ltxExpand.running = false
+      ltxExpand.abort = false
+      ltxExpand.statusText = ''
+      ensureLtxToolbar()
+      scrollLtxToTop()
+
+      const finalCount = document.querySelectorAll('.card, .ssr-card').length
+      const added = Math.max(0, finalCount - startCount)
+      const upCount = getUpgradeableLtxEntries().length
+      if (aborted) {
+        toast(`已停止展开：共 ${finalCount} 部（+${added} 部），可洗成 LTX ${upCount} 部`, 'info')
+      } else if (hitCap || steps >= LTX_EXPAND_MAX_STEPS) {
+        toast(
+          `已达单次安全展开上限（当前共 ${finalCount} 部，+${added} 部，可洗 ${upCount} 部），如需更多可再点继续`,
+          'ok'
+        )
+      } else if (added === 0) {
+        toast(`当前已是全部卡片（共 ${finalCount} 部，可洗成 LTX ${upCount} 部）`, 'info')
+      } else {
+        toast(`已展开全部卡片：共 ${finalCount} 部（+${added} 部），可洗成 LTX ${upCount} 部`, 'ok')
+      }
+    }
+  }
+
+  function ensureLtxToolbar() {
+    let bar = document.querySelector('.j115-ltx-bar')
+    const mainHost =
+      document.querySelector('main.main, .main, main, .ssr-shell') ||
+      document.querySelector('.card, .ssr-card')?.parentElement?.parentElement ||
+      document.body
+    if (!bar) {
+      bar = document.createElement('div')
+      bar.className = 'j115-ltx-bar'
+    }
+    if (bar.parentElement !== mainHost) {
+      mainHost.insertBefore(bar, mainHost.firstChild)
+    }
+    let total = 0
+    let hasLtx = 0
+    let upgradeable = 0
+    let uncollected = 0
+    for (const entry of ltxCards.values()) {
+      if (!document.contains(entry.card)) continue
+      total++
+      const st = entry.state
+      if (st && st.state === 'library') {
+        if (st.ltx) hasLtx++
+        else if (!st.upgrading) upgradeable++
+      } else {
+        uncollected++
+      }
+    }
+    const expandBtnHtml = ltxExpand.running
+      ? `<button type="button" class="j115-btn xs danger" data-ltx-expand>⏹ 停止展开</button>`
+      : `<button type="button" class="j115-btn xs blue" data-ltx-expand${ltxBatch.running ? ' disabled' : ''}>📑 展开全部</button>`
+    const batchBtnHtml = ltxBatch.running
+      ? `<button type="button" class="j115-btn xs danger" data-ltx-batch>⏹ 停止 (${ltxBatch.done}/${ltxBatch.total})</button>`
+      : `<button type="button" class="j115-btn xs gold" data-ltx-batch${upgradeable === 0 || ltxExpand.running ? ' disabled' : ''}>⚡ 一键洗本页 LTX (${upgradeable})</button>`
+    const activeStatus = ltxBatch.running ? ltxBatch.statusText : ltxExpand.running ? ltxExpand.statusText : ''
+    const batchStatusHtml = activeStatus
+      ? `<span style="color:#fbbf24;font-weight:600;">${escapeHtml(activeStatus)}</span>`
+      : ''
+    bar.innerHTML = `
+      <span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <strong style="color:#c084fc;">115-JAV × LTX库</strong>
+        <span>本页 <b>${total}</b> 部 · 已有 LTX <b style="color:#a78bfa;">${hasLtx}</b> · 可洗成 LTX <b style="color:#fbbf24;">${upgradeable}</b> · 未收录 <b style="color:#93c5fd;">${uncollected}</b></span>
+        ${batchStatusHtml}
+      </span>
+      <span style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+        ${expandBtnHtml}
+        ${batchBtnHtml}
+        <button type="button" class="j115-btn xs${ltxFilter.onlyUpgradeable ? ' gold' : ''}" data-ltx-f="onlyUpgradeable">🔄 只看可洗成 LTX</button>
+        <button type="button" class="j115-btn xs${ltxFilter.hideLtx ? ' primary' : ''}" data-ltx-f="hideLtx">隐藏已有 LTX</button>
+        <button type="button" class="j115-btn xs${ltxFilter.hideLib ? ' primary' : ''}" data-ltx-f="hideLib">隐藏已入库</button>
+        <button type="button" class="j115-btn xs${ltxFilter.hidePlayed ? ' primary' : ''}" data-ltx-f="hidePlayed">隐藏已看</button>
+        <button type="button" class="j115-btn xs" data-ltx-pal>🔍 速查</button>
+      </span>
+    `
+    bar.querySelector('[data-ltx-expand]')?.addEventListener('click', runLtxExpandAll)
+    bar.querySelector('[data-ltx-batch]')?.addEventListener('click', runLtxBatchUpgrade)
+    bar.querySelectorAll('[data-ltx-f]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-ltx-f')
+        ltxFilter[key] = !ltxFilter[key]
+        if (key === 'onlyUpgradeable' && ltxFilter.onlyUpgradeable) {
+          ltxFilter.hideLib = false
+        }
+        applyLtxFilters()
+        ensureLtxToolbar()
+      })
+    })
+    bar.querySelector('[data-ltx-pal]').addEventListener('click', openQuickPalette)
+  }
+
+  function applyLtxFilters() {
+    for (const entry of ltxCards.values()) {
+      if (!document.contains(entry.card)) continue
+      const st = entry.state || { state: 'none' }
+      const inLib = st.state === 'library'
+      let hide = false
+      if (ltxFilter.onlyUpgradeable && !(inLib && !st.ltx)) hide = true
+      if (ltxFilter.hideLtx && inLib && st.ltx) hide = true
+      if (ltxFilter.hideLib && inLib) hide = true
+      if (ltxFilter.hidePlayed && st.played) hide = true
+      entry.card.style.display = hide ? 'none' : ''
+    }
+  }
+
+  function renderLtxCard(entry) {
+    const { card, code } = entry
+    const st = entry.state || { state: 'none' }
+    const inLib = st.state === 'library'
+
+    let badgeBox = card.querySelector('.j115-ltx-badges')
+    if (!badgeBox) {
+      badgeBox = document.createElement('div')
+      badgeBox.className = 'j115-ltx-badges'
+      card.insertBefore(badgeBox, card.firstChild)
+    }
+    const badges = []
+    if (inLib) {
+      if (st.ltx) {
+        badges.push('<span class="j115-badge ltx">✓ 已有 LTX</span>')
+      } else {
+        badges.push('<span class="j115-badge upgrading">⚡ 库内可洗成 LTX</span>')
+      }
+      if (st.size_bytes > 0) badges.push(`<span class="j115-badge size">${formatBytesShort(st.size_bytes)}</span>`)
+      badges.push(st.chinese ? '<span class="j115-badge zh">中字</span>' : '<span class="j115-badge nosub">无字</span>')
+      if (st.upgrading) badges.push('<span class="j115-badge upgrading">🔄 洗版中</span>')
+      if (st.played) badges.push('<span class="j115-badge played">已看</span>')
+    } else if (st.state === 'saving') {
+      badges.push(`<span class="j115-badge saving">115 下载 ${st.download_percent || 0}%</span>`)
+    } else if (st.state === 'processing') {
+      badges.push('<span class="j115-badge saving">整理入库中</span>')
+    }
+    badgeBox.innerHTML = badges.join('')
+    badgeBox.style.display = badges.length ? 'flex' : 'none'
+
+    const nativeActions = card.querySelector('.actions')
+    let actBox = card.querySelector('.j115-ltx-actions')
+    if (!actBox) {
+      actBox = document.createElement('div')
+      actBox.className = 'j115-ltx-actions'
+    }
+    if (nativeActions) {
+      nativeActions.classList.add('j115-ltx-grid')
+      if (actBox.parentElement !== nativeActions) {
+        nativeActions.insertBefore(actBox, nativeActions.firstChild)
+      }
+    } else if (actBox.parentElement !== card) {
+      card.appendChild(actBox)
+    }
+    actBox.innerHTML = ''
+
+    const pushFromCard = async (mode, btn) => {
+      btn.disabled = true
+      const orig = btn.textContent
+      btn.textContent = mode === 'upgrade' ? '洗版中…' : '推送中…'
+      try {
+        let link = extractDirectLinkFromElement(card)
+        if (!link) {
+          link = await grabLinkViaCardCopyButton(card)
+        }
+        if (!link && lastClipLink && Date.now() - lastClipLink.ts < 60000 && lastClipLink.code && lastClipLink.code === code) {
+          link = lastClipLink.url
+        }
+        if (mode === 'upgrade') {
+          const payload = { code, ltx: true, note: 'Jasna-LTX 库一键洗成 LTX' }
+          if (link) payload.url = link
+          await api('POST', '/api/bridge/upgrade', payload)
+          st.upgrading = true
+          toast(`${code} 已启动洗成 LTX（新版入库后自动回收旧版并补中字）`, 'ok')
+        } else {
+          const payload = { code, ltx: true }
+          if (link) payload.url = link
+          await api('POST', '/api/bridge/offline', payload)
+          st.state = 'saving'
+          toast(`${code} 已推送到 115 离线`, 'ok')
+        }
+        renderLtxCard(entry)
+        ensureLtxToolbar()
+        refreshHud()
+      } catch (err) {
+        toast(`${err.message}（可先点本卡片「复制」按钮再一键推 115）`, 'err')
+        btn.disabled = false
+        btn.textContent = orig
+      }
+    }
+
+    if (inLib) {
+      if (!st.ltx && !st.upgrading) {
+        const upBtn = document.createElement('button')
+        upBtn.type = 'button'
+        upBtn.className = 'j115-btn gold j115-ltx-hero'
+        upBtn.textContent = '🔄 洗成 LTX'
+        upBtn.addEventListener('click', e => {
+          e.preventDefault()
+          e.stopPropagation()
+          pushFromCard('upgrade', upBtn)
+        })
+        actBox.appendChild(upBtn)
+      } else if (st.upgrading) {
+        const uping = document.createElement('button')
+        uping.type = 'button'
+        uping.className = 'j115-btn gold j115-ltx-hero'
+        uping.disabled = true
+        uping.textContent = '🔄 洗版进行中'
+        actBox.appendChild(uping)
+      }
+      if (st.library_id) {
+        const playBtn = document.createElement('a')
+        playBtn.className = `j115-btn primary j115-ltx-hero${!st.ltx ? ' secondary' : ''}`
+        playBtn.href = `${serverUrl}/movie/${st.library_id}`
+        playBtn.target = '_blank'
+        playBtn.rel = 'noopener'
+        playBtn.textContent = !st.ltx ? '▶ 播放' : '▶ 本地播放'
+        playBtn.addEventListener('click', e => e.stopPropagation())
+        actBox.appendChild(playBtn)
+      }
+    } else if (st.state === 'saving' || st.state === 'processing') {
+      const busyBtn = document.createElement('button')
+      busyBtn.type = 'button'
+      busyBtn.className = 'j115-btn blue j115-ltx-hero'
+      busyBtn.disabled = true
+      busyBtn.textContent = st.state === 'processing' ? '⚙️ 整理入库中' : `⏬ 115 下载 ${st.download_percent || 0}%`
+      actBox.appendChild(busyBtn)
+    } else {
+      const offBtn = document.createElement('button')
+      offBtn.type = 'button'
+      offBtn.className = 'j115-btn blue j115-ltx-hero'
+      offBtn.textContent = '⚡ 推到 115'
+      offBtn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        pushFromCard('offline', offBtn)
+      })
+      actBox.appendChild(offBtn)
+    }
+  }
+
+  async function scanLtxCards(force) {
+    const nodes = Array.from(document.querySelectorAll('.card, .ssr-card'))
+    const pending = []
+    for (const card of nodes) {
+      if (card.dataset.j115LtxDone && !force) continue
+      const linkEl = card.querySelector('a[href*="/movie/"]')
+      let code = ''
+      if (linkEl) {
+        const m = (linkEl.getAttribute('href') || '').match(/\/movie\/([^/?#]+)/i)
+        if (m) code = decodeURIComponent(m[1]).toUpperCase()
+      }
+      if (!code) {
+        const codeEl = card.querySelector('.code, .ssr-code, .movie-code')
+        code = extractCodeFromText(codeEl?.textContent || card.textContent || '')
+      }
+      if (!code) continue
+      card.dataset.j115LtxDone = '1'
+      const entry = { card, code, state: ltxStateCache.get(code) || null }
+      ltxCards.set(card, entry)
+      if (entry.state) {
+        renderLtxCard(entry)
+      } else {
+        pending.push(entry)
+      }
+    }
+
+    if (pending.length) {
+      const uniqueCodes = [...new Set(pending.map(e => e.code))]
+      for (let i = 0; i < uniqueCodes.length; i += 180) {
+        const chunk = uniqueCodes.slice(i, i + 180)
+        try {
+          const res = await api('POST', '/api/bridge/states', {
+            items: chunk.map(code => ({ id: '', code }))
+          })
+          for (const st of res.items || []) {
+            if (st.code) ltxStateCache.set(st.code.toUpperCase(), st)
+          }
+        } catch (_) {
+          break
+        }
+      }
+      for (const entry of pending) {
+        entry.state = ltxStateCache.get(entry.code) || { state: 'none', code: entry.code }
+        renderLtxCard(entry)
+      }
+    }
+
+    // Also enhance any direct magnet/ed2k anchors rendered inside detail modals or resource pickers.
+    document.querySelectorAll('a[href^="magnet:"], a[href^="ed2k://"]').forEach(a => {
+      if (a.dataset.j115LtxLink) return
+      a.dataset.j115LtxLink = '1'
+      const href = (a.getAttribute('href') || '').trim()
+      const code = extractCodeFromText(href) || extractCodeFromText(location.pathname) || extractCodeFromText(a.closest('.detail, dialog, .card')?.textContent || '')
+      const st = code ? ltxStateCache.get(code) : null
+      const inLib = st && st.state === 'library'
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = `j115-btn xs ${inLib ? 'gold' : 'blue'}`
+      btn.style.marginLeft = '6px'
+      btn.textContent = inLib ? '🔄 洗成 LTX' : '⬇ 推到 115'
+      btn.addEventListener('click', async e => {
+        e.preventDefault()
+        e.stopPropagation()
+        btn.disabled = true
+        btn.textContent = '提交中…'
+        try {
+          if (inLib && code) {
+            await api('POST', '/api/bridge/upgrade', { code, url: href, ltx: true, note: 'Jasna-LTX 详情洗成 LTX' })
+            toast(`${code} 已启动洗成 LTX`, 'ok')
+          } else if (code) {
+            await api('POST', '/api/bridge/offline', { code, url: href, ltx: true })
+            toast(`${code} 已推送到 115 离线`, 'ok')
+          } else {
+            await api('POST', '/api/bridge/manual', { urls: [href] })
+            toast('已推送到 115 离线队列', 'ok')
+          }
+          btn.textContent = '✓ 已推 115'
+          refreshHud()
+        } catch (err) {
+          toast(`推送失败：${err.message}`, 'err')
+          btn.disabled = false
+          btn.textContent = inLib ? '🔄 洗成 LTX' : '⬇ 推到 115'
+        }
+      })
+      a.insertAdjacentElement('afterend', btn)
+    })
+
+    ensureLtxToolbar()
+    applyLtxFilters()
+  }
+
+  async function initLtxLib() {
+    installLtxClipboardHook()
+    await Promise.all([scanLtxCards(true), refreshHud()])
+    let debounce = 0
+    new MutationObserver(() => {
+      clearTimeout(debounce)
+      debounce = setTimeout(() => scanLtxCards(false), 350)
+    }).observe(document.body, { childList: true, subtree: true })
+  }
+
   // ---------- Bootstrap ----------
   async function bootstrap() {
     renderHud()
     try {
       const ping = await api('GET', '/api/bridge/ping')
       serverLite = !!ping.lite
-      if (ping.magnet_prefer && ['hd_sub', 'uncensored', 'restored'].includes(ping.magnet_prefer)) {
-        savePrefs({ magnetPref: ping.magnet_prefer })
+      if (ping.magnet_prefer) {
+        savePrefs({ magnetPref: parsePriorityOrder(ping.magnet_prefer).join(',') })
       }
     } catch (_) {
       // Errors surface in toolbar/HUD cleanly.
+    }
+    if (IS_LTXLIB) {
+      await initLtxLib()
+      return
     }
     await Promise.all([scanListCards(true), initDetailPage(), initActorPage(), refreshHud()])
     if (prefs.autoPager) initAutoPager()

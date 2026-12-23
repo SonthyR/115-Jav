@@ -15,7 +15,7 @@ const (
 	userAgent        = "Dart/3.14 (dart:io)"
 	defaultLanguage  = "zh-TW"
 	defaultTimeout   = 20 * time.Second
-	defaultRate      = 2.0
+	defaultRate      = 0.45
 	defaultBurst     = 1
 )
 

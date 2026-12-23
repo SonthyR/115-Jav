@@ -65,6 +65,95 @@ func (service *Service) Add(ctx context.Context, movieID, hash string) (domain.O
 	return service.addResolved(ctx, movieID, codeid.Normalize(rawCode), hash, prefs)
 }
 
+// UpgradeBaseline describes the movie's current library version for anti-downgrade verification.
+type UpgradeBaseline struct {
+	Code       string
+	Summary    string
+	SizeBytes  int64
+	Chinese    bool
+	Uncensored bool
+	LTX        bool
+	Is4K       bool
+}
+
+// AddForUpgrade selects the best non-mismatched magnet according to the synced preference
+// ("ltx" | "hd_sub" | "uncensored" | "restored") and rejects candidates that would downgrade
+// or fail to improve upon the movie's existing library version.
+func (service *Service) AddForUpgrade(ctx context.Context, movieID, prefer string, base UpgradeBaseline) (domain.OfflineSubmission, error) {
+	_, prefs, err := service.config(ctx)
+	if err != nil {
+		return domain.OfflineSubmission{}, err
+	}
+	magnets, err := service.catalogue.CatalogueMagnets(ctx, movieID)
+	if err != nil {
+		return domain.OfflineSubmission{}, err
+	}
+	if blocked := service.blacklistSet(ctx); len(blocked) > 0 {
+		filtered := make([]domain.Magnet, 0, len(magnets))
+		for _, candidate := range magnets {
+			if !blocked[strings.ToLower(candidate.Hash)] {
+				filtered = append(filtered, candidate)
+			}
+		}
+		magnets = filtered
+	}
+	expectedCode := codeid.Normalize(strings.TrimSpace(base.Code))
+	if expectedCode == "" {
+		if rawCode, codeErr := service.catalogue.MovieCode(ctx, movieID); codeErr == nil {
+			expectedCode = codeid.Normalize(rawCode)
+		}
+	}
+	best, found := magnet.PickForPrefer(magnets, expectedCode, prefer)
+	if !found {
+		return domain.OfflineSubmission{}, domain.E(domain.KindNotFound, "未找到匹配该番号的可用磁力源（已自动过滤串番或失效源）", ErrNoPreferredMagnet)
+	}
+	if reason := downgradeReason(best, base, prefer); reason != "" {
+		return domain.OfflineSubmission{}, domain.E(domain.KindInvalid, reason, nil)
+	}
+	return service.addResolved(ctx, movieID, expectedCode, strings.ToLower(best.Hash), prefs)
+}
+
+func downgradeReason(cand domain.Magnet, base UpgradeBaseline, prefer string) string {
+	inf := magnet.Infer(cand.Name)
+	candLTX := magnet.IsLTXMagnet(cand) || inf.HasLTX
+	candUncensored := candLTX || magnet.IsUncensored(cand) || inf.HasUncensored || inf.HasCracked
+	candChinese := magnet.HasSubtitle(cand) || inf.HasSubtitle
+	cand4K := inf.Has4K
+	candSize := cand.Size
+
+	const twoGiB = 2 * 1024 * 1024 * 1024
+	summary := strings.TrimSpace(base.Summary)
+	if summary == "" {
+		summary = "现有版本"
+	}
+
+	// Hard anti-downgrade rules: never silently trade down from LTX, and never trade away Chinese subtitles
+	// unless upgrading to LTX (where external Chinese subtitles can be attached automatically).
+	if base.LTX && !candLTX {
+		return fmt.Sprintf("库内已是 LTX 破解版（%s），当前未找到更优 LTX 源，已防降级拦截；如需替换请在详情页手动选磁力", summary)
+	}
+	if base.Chinese && !candChinese && !candLTX {
+		return fmt.Sprintf("最佳候选磁力缺少中字，相比库内现有版本（%s）属于降级，已自动拦截；如需替换请在详情页手动选磁力", summary)
+	}
+
+	// Must bring at least one meaningful improvement.
+	gainedLTX := !base.LTX && candLTX
+	gainedUncensored := !base.Uncensored && candUncensored
+	gainedChinese := !base.Chinese && candChinese
+	gained4K := !base.Is4K && cand4K
+	biggerLowQuality := base.SizeBytes > 0 && base.SizeBytes < twoGiB && candSize >= base.SizeBytes*12/10
+	significantlyBigger := base.SizeBytes > 0 && candSize >= base.SizeBytes*13/10
+
+	order := magnet.ParsePriorityOrder(prefer)
+	if len(order) > 0 && order[0] == "ltx" && gainedLTX {
+		return ""
+	}
+	if gainedLTX || gainedChinese || gainedUncensored || gained4K || biggerLowQuality || significantlyBigger {
+		return ""
+	}
+	return fmt.Sprintf("全网暂无明显优于库内版本（%s）的磁力源，已跳过防降级；如需强制洗版请在详情页手动选磁力", summary)
+}
+
 // AddDirect submits a specific 40-char infohash chosen by the user on a
 // catalogue page without requiring it to appear in the cached magnet list.
 func (service *Service) AddDirect(ctx context.Context, movieID, rawCode, hash string) (domain.OfflineSubmission, error) {
@@ -167,6 +256,9 @@ func (service *Service) addResolvedURL(ctx context.Context, movieID, code, uri, 
 		if existing.DirectoryID != directory.ID {
 			return domain.OfflineSubmission{}, domain.E(domain.KindConflict, "该磁力正在下载到另一个目录，请先在 115 中处理该任务", nil)
 		}
+		if code != "" && existing.Code != "" && !codeid.IsEquivalent(existing.Code, code) {
+			return domain.OfflineSubmission{}, domain.E(domain.KindConflict, fmt.Sprintf("该链接已在下载 %s，请勿重复用于 %s", existing.Code, code), nil)
+		}
 		return service.submission(ctx, existing, &source)
 	}
 	if !ent.IsNotFound(err) {
@@ -219,6 +311,15 @@ func (service *Service) addResolvedURL(ctx context.Context, movieID, code, uri, 
 	}
 	remote, err := service.submitURL(submitContext, sess, uri, lookupHashes...)
 	if err != nil {
+		if strings.HasPrefix(strings.ToLower(uri), "ed2k://") {
+			// Recovery retries rebuild a magnet URI from hash, which cannot replay ed2k:// links.
+			state.Action = ""
+			_ = service.database.OfflineDownload.UpdateOneID(created.ID).
+				SetStatus(offlinedownload.StatusFailed).SetRecovery(state).SetError(domain.PublicMessage(err)).
+				Exec(submitContext)
+			service.tasks.NotifyOfflineChanged()
+			return domain.OfflineSubmission{}, fmt.Errorf("submit 115 offline download: %w", err)
+		}
 		return domain.OfflineSubmission{}, service.deferAction(submitContext, created, state, fmt.Errorf("submit 115 offline download: %w", err))
 	}
 	if err := service.recordSubmission(submitContext, created, state, remote); err != nil {

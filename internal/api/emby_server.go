@@ -60,6 +60,7 @@ type MediaFetcher interface {
 type embyServer struct {
 	gate      AccessGate
 	library   EmbyLibrary
+	emby      EmbyManager
 	relay     STRMRelay
 	subtitles SubtitleSource
 	artwork   ArtworkReader
@@ -135,7 +136,7 @@ func (r *embyRequest) body() map[string]any {
 
 func newEmbyServer(deps Dependencies, limiter *loginRateLimiter) *embyServer {
 	server := &embyServer{
-		gate: deps.Access, library: deps.EmbyLibrary, relay: deps.STRM, subtitles: deps.EmbySubtitles,
+		gate: deps.Access, library: deps.EmbyLibrary, emby: deps.Emby, relay: deps.STRM, subtitles: deps.EmbySubtitles,
 		artwork: deps.Artwork, images: deps.Catalogue, avatars: deps.Avatars, limiter: limiter,
 	}
 	add := func(spec string, public bool, handle func(*embyServer, *embyRequest)) {

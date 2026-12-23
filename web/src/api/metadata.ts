@@ -9,7 +9,8 @@ export const sourceNames: Record<string, string> = {
   fanza: 'FANZA',
   fc2: 'FC2 官方',
   heyzo: 'HEYZO 官方',
-  pacopacomama: 'Pacopacomama 官方'
+  pacopacomama: 'Pacopacomama 官方',
+  javbus: 'JavBus 备用源'
 }
 
 export function useScrapingSources() {
@@ -26,6 +27,26 @@ export function useUpdateScrapingSources() {
       apiPut<ScrapingSource[]>('/api/settings/scraping', sources),
     onSuccess: sources => {
       client.setQueryData(sourcesKey, sources)
+    }
+  })
+}
+
+export type SubtitleSettings = { auto_fetch: boolean }
+const subtitleSettingsKey = ['settings', 'subtitles'] as const
+
+export function useSubtitleSettings() {
+  return useQuery({
+    queryKey: subtitleSettingsKey,
+    queryFn: ({ signal }) => apiGet<SubtitleSettings>('/api/settings/subtitles', undefined, signal)
+  })
+}
+
+export function useUpdateSubtitleSettings() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (cfg: SubtitleSettings) => apiPut<SubtitleSettings>('/api/settings/subtitles', cfg),
+    onSuccess: cfg => {
+      client.setQueryData(subtitleSettingsKey, cfg)
     }
   })
 }

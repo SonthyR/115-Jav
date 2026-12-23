@@ -3,6 +3,7 @@ package javdb
 import (
 	"context"
 	"math"
+	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +13,8 @@ import (
 const (
 	maxRateLimitRetries = 3
 	maxRateLimitWait    = 2 * time.Minute
+	minRequestJitter    = 250 * time.Millisecond
+	maxRequestJitter    = 650 * time.Millisecond
 )
 
 func parseRetryAfter(value string, now time.Time) time.Duration {
@@ -67,6 +70,16 @@ func (c *Client) waitRequest(ctx context.Context, deadline time.Time) error {
 		}
 		if err := c.limiter.Wait(ctx); err != nil {
 			return err
+		}
+		if c.jitterMax > minRequestJitter {
+			jitter := minRequestJitter + time.Duration(rand.Int64N(int64(c.jitterMax-minRequestJitter)))
+			timer := time.NewTimer(jitter)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
 		}
 		// Another in-flight request may have received 429 while this one waited
 		// for its rate token. Recheck, and pace callers again after the cooldown.

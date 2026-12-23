@@ -39,6 +39,7 @@ import (
 	"github.com/ppxb/miyabi/internal/strm"
 	"github.com/ppxb/miyabi/internal/subtitle"
 	"github.com/ppxb/miyabi/internal/tasks"
+	"github.com/ppxb/miyabi/internal/tgbot"
 )
 
 const (
@@ -65,6 +66,7 @@ type App struct {
 	embySvc     *emby.Service
 	organizer   *organize.Service
 	maintenance *maintenance.Service
+	tgBot       *tgbot.Bot
 }
 
 // New initializes all services, database connections, and registers task handlers.
@@ -120,12 +122,14 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 	fanzaSource := providers.NewFANZA(networkSvc.ProxyManager())
 	heyzoSource := providers.NewHEYZO(networkSvc.ProxyManager())
 	pacopacomamaSource := providers.NewPacopacomama(networkSvc.ProxyManager())
-	metadataSvc, err := metadata.New(ctx, store.Client, fanzaSource, fc2Source, heyzoSource, pacopacomamaSource, providers.NewJavDB(catalogueSvc))
+	javbusSource := providers.NewJavBus(javbusClient, networkSvc.ProxyManager())
+	metadataSvc, err := metadata.New(ctx, store.Client, fanzaSource, fc2Source, heyzoSource, pacopacomamaSource, javbusSource, providers.NewJavDB(catalogueSvc))
 	if err != nil {
 		fanzaSource.Close()
 		fc2Source.Close()
 		heyzoSource.Close()
 		pacopacomamaSource.Close()
+		javbusSource.Close()
 		catalogueSvc.Close()
 		driveSvc.Close()
 		_ = store.Close()
@@ -273,6 +277,21 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 		return nil, fmt.Errorf("initialize bridge service: %w", err)
 	}
 	bridgeSvc.SetUpgradeChecker(libSvc.IsPendingUpgrade)
+	tgBot := tgbot.New(tgbot.Deps{
+		Logger:    logger,
+		Proxy:     networkSvc.ProxyManager(),
+		Notify:    notifySvc,
+		Catalogue: catalogueSvc,
+		Offline:   offlineSvc,
+		Library:   libSvc,
+		Monitor:   monitorSvc,
+		Organize:  organizer,
+		Drive:     driveSvc,
+		Subtitles: subtitlePlayer,
+		Bridge:    bridgeSvc,
+		PublicURL: cfg.PublicURL,
+	})
+	notifySvc.SetOnChange(tgBot.Reload)
 	var embyLibrary api.EmbyLibrary = libSvc
 	if cfg.Lite {
 		embyLibrary = nil
@@ -304,6 +323,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 		Avatars:        gfriendsClient,
 		Bridge:         bridgeSvc,
 		Notify:         notifySvc,
+		TelegramBot:    tgBot,
 		Frontend:       miyabi.Frontend(),
 		PublicURL:      cfg.PublicURL,
 		STRMToken:      cfg.STRMToken,
@@ -333,6 +353,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 		embySvc:     embySvc,
 		organizer:   organizer,
 		maintenance: maintenanceSvc,
+		tgBot:       tgBot,
 	}, nil
 }
 
@@ -363,6 +384,11 @@ func (a *App) Run(ctx context.Context) error {
 	workers.Go(func() {
 		tasks.RunPeriodic(ctx, a.logger, "daily maintenance", maintenanceInterval, nil, a.maintenance.Daily)
 	})
+	if a.tgBot != nil {
+		workers.Go(func() {
+			a.tgBot.Run(ctx)
+		})
+	}
 
 	serverError := make(chan error, 1)
 	go func() {

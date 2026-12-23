@@ -2,9 +2,13 @@ package subtitle
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +19,11 @@ import (
 )
 
 const defaultSubtitleCatOrigin = "https://www.subtitlecat.com"
+
+var (
+	translatedFromPattern = regexp.MustCompile(`(?i)translated\s+from\s+([a-z][a-z\s()-]*?)\s*(?:\)|$)`)
+	downloadsPattern      = regexp.MustCompile(`(?i)(\d[\d,]*)\s*downloads?`)
+)
 
 type SubtitleCatProvider struct {
 	origin string
@@ -28,8 +37,11 @@ func NewSubtitleCatProvider(proxyManager *netx.ProxyManager) *SubtitleCatProvide
 }
 
 type catSearchEntry struct {
-	Name      string
-	DetailURL string
+	Name       string
+	DetailURL  string
+	OriginLang string // zh, ja, en, ko, etc.
+	Votes      int    // +1 thumbs up, -1 thumbs down
+	Downloads  int
 }
 
 func (p *SubtitleCatProvider) Search(ctx context.Context, code string) ([]Candidate, error) {
@@ -52,6 +64,24 @@ func (p *SubtitleCatProvider) Search(ctx context.Context, code string) ([]Candid
 		return nil, nil
 	}
 
+	// Keep exact code matches before capping to top 5 detail fetches so wrong
+	// releases (e.g. ABP-123 when searching ABP-1) never crowd out real matches.
+	matched := make([]catSearchEntry, 0, len(entries))
+	for _, entry := range entries {
+		if identifies(entry.Name, clean) {
+			matched = append(matched, entry)
+		}
+	}
+	if len(matched) > 0 {
+		entries = matched
+	}
+
+	slices.SortStableFunc(entries, func(a, b catSearchEntry) int {
+		if diff := cmp.Compare(subtitleCatEntryPriority(b), subtitleCatEntryPriority(a)); diff != 0 {
+			return diff
+		}
+		return cmp.Compare(b.Downloads, a.Downloads)
+	})
 	if len(entries) > 5 {
 		entries = entries[:5]
 	}
@@ -69,11 +99,31 @@ func (p *SubtitleCatProvider) Search(ctx context.Context, code string) ([]Candid
 			continue
 		}
 
-		items := parseSubtitleCatDetail(detailResp.Body(), entry.Name, p.origin)
+		items := parseSubtitleCatDetail(detailResp.Body(), entry, p.origin)
 		candidates = append(candidates, items...)
 	}
 
 	return candidates, nil
+}
+
+func subtitleCatEntryPriority(e catSearchEntry) int {
+	score := e.Votes * 25
+	switch e.OriginLang {
+	case "zh":
+		score += 100
+	case "ja":
+		score += 40
+	case "":
+		score += 20
+	default:
+		score -= 20
+	}
+	if e.Downloads >= 50 {
+		score += 15
+	} else if e.Downloads >= 10 {
+		score += 8
+	}
+	return score
 }
 
 func parseSubtitleCatSearch(body []byte, origin string) []catSearchEntry {
@@ -83,33 +133,118 @@ func parseSubtitleCatSearch(body []byte, origin string) []catSearchEntry {
 	}
 
 	var entries []catSearchEntry
-	var walk func(*html.Node)
-	walk = func(n *html.Node) {
+	seen := make(map[string]bool)
+
+	var walkRows func(*html.Node)
+	walkRows = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "tr" {
+			if entry, ok := parseSubtitleCatRow(n, origin); ok && !seen[entry.DetailURL] {
+				seen[entry.DetailURL] = true
+				entries = append(entries, entry)
+			}
+			return
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walkRows(c)
+		}
+	}
+	walkRows(doc)
+
+	// Fallback for simplified/test HTML without <tr> rows.
+	if len(entries) == 0 {
+		var walkLinks func(*html.Node)
+		walkLinks = func(n *html.Node) {
+			if n.Type == html.ElementNode && n.Data == "a" {
+				href := getAttr(n, "href")
+				if strings.Contains(href, "subs/") {
+					name := extractText(n)
+					if name != "" {
+						fullURL := resolveOriginURL(origin, href)
+						if !seen[fullURL] {
+							seen[fullURL] = true
+							entries = append(entries, catSearchEntry{Name: name, DetailURL: fullURL})
+						}
+					}
+				}
+			}
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				walkLinks(c)
+			}
+		}
+		walkLinks(doc)
+	}
+	return entries
+}
+
+func parseSubtitleCatRow(tr *html.Node, origin string) (catSearchEntry, bool) {
+	var entry catSearchEntry
+	var findLink func(*html.Node)
+	findLink = func(n *html.Node) {
+		if entry.DetailURL != "" {
+			return
+		}
 		if n.Type == html.ElementNode && n.Data == "a" {
 			href := getAttr(n, "href")
 			if strings.Contains(href, "subs/") {
-				name := extractText(n)
-				if name != "" {
-					fullURL := href
-					if !strings.HasPrefix(href, "http") {
-						fullURL = origin + "/" + strings.TrimPrefix(href, "/")
-					}
-					entries = append(entries, catSearchEntry{
-						Name:      name,
-						DetailURL: fullURL,
-					})
+				if name := extractText(n); name != "" {
+					entry.Name = name
+					entry.DetailURL = resolveOriginURL(origin, href)
+					return
 				}
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
+			findLink(c)
 		}
 	}
-	walk(doc)
-	return entries
+	findLink(tr)
+	if entry.DetailURL == "" {
+		return catSearchEntry{}, false
+	}
+
+	rowText := extractText(tr)
+	if m := translatedFromPattern.FindStringSubmatch(rowText); len(m) == 2 {
+		entry.OriginLang = normalizeOriginLang(m[1])
+	}
+	if strings.Contains(rowText, "👍") {
+		entry.Votes = 1
+	} else if strings.Contains(rowText, "👎") {
+		entry.Votes = -1
+	}
+	if m := downloadsPattern.FindStringSubmatch(rowText); len(m) == 2 {
+		if n, err := strconv.Atoi(strings.ReplaceAll(m[1], ",", "")); err == nil {
+			entry.Downloads = n
+		}
+	}
+	return entry, true
 }
 
-func parseSubtitleCatDetail(body []byte, movieName string, origin string) []Candidate {
+func normalizeOriginLang(raw string) string {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case strings.Contains(lower, "chinese"):
+		return "zh"
+	case strings.Contains(lower, "japanese"):
+		return "ja"
+	case strings.Contains(lower, "english"):
+		return "en"
+	case strings.Contains(lower, "korean"):
+		return "ko"
+	case lower == "":
+		return ""
+	default:
+		return lower
+	}
+}
+
+func resolveOriginURL(origin, href string) string {
+	if strings.HasPrefix(href, "http") {
+		return href
+	}
+	return strings.TrimRight(origin, "/") + "/" + strings.TrimPrefix(href, "/")
+}
+
+func parseSubtitleCatDetail(body []byte, entry catSearchEntry, origin string) []Candidate {
 	doc, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
 		return nil
@@ -131,11 +266,7 @@ func parseSubtitleCatDetail(body []byte, movieName string, origin string) []Cand
 					if in.Data == "a" && hasClass(in, "green-link") {
 						href := getAttr(in, "href")
 						if strings.HasSuffix(strings.ToLower(href), ".srt") {
-							if !strings.HasPrefix(href, "http") {
-								downloadURL = origin + "/" + strings.TrimPrefix(href, "/")
-							} else {
-								downloadURL = href
-							}
+							downloadURL = resolveOriginURL(origin, href)
 						}
 					}
 				}
@@ -156,12 +287,16 @@ func parseSubtitleCatDetail(body []byte, movieName string, origin string) []Cand
 
 				if lang != subtitlemeta.LangUnknown {
 					candidates = append(candidates, Candidate{
-						Provider: "SubtitleCat",
-						Name:     movieName,
-						URL:      downloadURL,
-						Format:   "srt",
-						Language: lang,
-						Version:  subtitlemeta.DetectVersion(movieName),
+						Provider:          "SubtitleCat",
+						Name:              entry.Name,
+						URL:               downloadURL,
+						Format:            "srt",
+						Language:          lang,
+						Version:           subtitlemeta.DetectVersion(entry.Name),
+						OriginLang:        entry.OriginLang,
+						Votes:             entry.Votes,
+						Downloads:         entry.Downloads,
+						MachineTranslated: entry.OriginLang != "" && entry.OriginLang != "zh",
 					})
 				}
 			}

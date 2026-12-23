@@ -5,6 +5,7 @@ import { useLite } from '@/api/auth'
 import type {
   LibraryFacetKind,
   LibraryFilter,
+  LibraryLTX,
   LibraryProblem,
   LibrarySort,
   LibrarySubtitle,
@@ -31,6 +32,12 @@ const subtitleLabels: Record<LibrarySubtitle | 'all', string> = {
   has: '有中字/外挂',
   external: '有外挂字幕',
   missing: '缺字幕'
+}
+
+const ltxLabels: Record<LibraryLTX | 'all', string> = {
+  all: 'LTX 版本',
+  only: '仅 LTX 破解',
+  none: '非 LTX 版本'
 }
 
 export const problemLabels: Record<LibraryProblem, string> = {
@@ -89,6 +96,7 @@ export function LibraryFilters({
     filter.q ||
     filter.chinese ||
     filter.subtitle ||
+    filter.ltx ||
     filter.watched ||
     filter.problem ||
     (locked !== 'actor' && filter.actor) ||
@@ -160,6 +168,11 @@ export function LibraryFilters({
               subtitle: subtitle === 'all' ? undefined : subtitle
             })
           }
+        />
+        <ChoiceChip
+          value={filter.ltx ?? 'all'}
+          choices={ltxLabels}
+          onChange={ltx => onChange({ ...filter, ltx: ltx === 'all' ? undefined : ltx })}
         />
         {lite ? null : (
           <ChoiceChip

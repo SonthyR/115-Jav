@@ -33,8 +33,9 @@ func WithProviders(providers ...Provider) FinderOption {
 func NewFinder(proxyManager *netx.ProxyManager, opts ...FinderOption) *Finder {
 	f := &Finder{
 		providers: []Provider{
-			NewXunleiProvider(proxyManager),
 			NewSubtitleCatProvider(proxyManager),
+			NewJavBuzzProvider(proxyManager),
+			NewXunleiProvider(proxyManager),
 		},
 		client: netx.NewSafeDownloadClient(proxyManager, 20*time.Second),
 	}
@@ -48,8 +49,14 @@ func NewFinder(proxyManager *netx.ProxyManager, opts ...FinderOption) *Finder {
 // may decorate the number catalogue sites use (259LUXU-1899 for LUXU-1899),
 // so relaxed forms are queried only when the exact number finds nothing.
 func (f *Finder) Search(ctx context.Context, code string, uncensored bool) []Candidate {
+	return f.SearchWithContext(ctx, code, uncensored, 0, 0)
+}
+
+// SearchWithContext ranks candidates using optional movie runtime (in seconds)
+// and split-disc part index.
+func (f *Finder) SearchWithContext(ctx context.Context, code string, uncensored bool, targetDurationSec, videoPart int) []Candidate {
 	for _, query := range codeid.Candidates(code) {
-		if ranked := Rank(f.search(ctx, query), code, uncensored); len(ranked) > 0 {
+		if ranked := RankWithContext(f.search(ctx, query), code, uncensored, targetDurationSec, videoPart); len(ranked) > 0 {
 			return ranked
 		}
 	}

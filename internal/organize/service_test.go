@@ -473,6 +473,35 @@ func TestPlaceFallsBackToKnownOfflineCodeWhenFilenameLacksOrManglesCode(t *testi
 	}
 }
 
+func TestPlaceFallsBackToInboxCodeMatchForED2K(t *testing.T) {
+	h := newHarness(t, fakeResolver{
+		"IPX-586":  {{Name: "相沢みなみ"}},
+		"PRED-771": {{Name: "山岸あや花"}},
+	}, nil)
+
+	// 115 single-file ED2K tasks often report file_id == wp_path_id (the inbox itself)
+	// or empty instead of the child file's ID.
+	h.files.add(h.inbox, "IPX-586.mp4", gb)
+	h.files.add(h.inbox, "IPX-586.srt", 1024)
+	h.files.add(h.inbox, "avfan07.com@PRED-771_restored_LTX_wm.mp4", gb)
+	h.service.MarkPendingLTX(t.Context(), "IPX-586")
+
+	if _, err := h.service.Place(t.Context(), h.inbox, "IPX-586"); err != nil {
+		t.Fatalf("place ED2K with inbox fileID: %v", err)
+	}
+	if _, err := h.service.Place(t.Context(), "", "PRED-771"); err != nil {
+		t.Fatalf("place ED2K with empty fileID: %v", err)
+	}
+
+	want := []string{
+		"山岸あや花/PRED-771/PRED-771-U-LTX.mp4",
+		"相沢みなみ/IPX-586/IPX-586-U-LTX.mp4",
+	}
+	if got := h.files.paths("lib"); !slices.Equal(got, want) {
+		t.Fatalf("library = %v, want %v", got, want)
+	}
+}
+
 type refCaptureResolver struct {
 	got domain.MovieRef
 }

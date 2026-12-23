@@ -1,8 +1,11 @@
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   CopyIcon,
   DownloadIcon,
   EyeIcon,
   EyeOffIcon,
+  GripVerticalIcon,
   LoaderCircleIcon,
   PuzzleIcon,
   RefreshCwIcon,
@@ -12,7 +15,10 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 
 import {
-  type MagnetPrefer,
+  MAGNET_PRIORITY_META,
+  MAGNET_PRIORITY_PRESETS,
+  type MagnetPriorityKey,
+  parseMagnetPriority,
   useBridgeSettings,
   useClearBridgeIgnored,
   useRotateBridgeToken,
@@ -23,21 +29,9 @@ import { InlineError } from '@/components/error-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { cn } from 'cn'
 import { SettingRow, SettingsSection } from './shared'
-
-const MAGNET_PREFER_OPTIONS: Array<{ value: MagnetPrefer; label: string }> = [
-  { value: 'hd_sub', label: '高清中字正片优先' },
-  { value: 'uncensored', label: '无码 / 破解优先' },
-  { value: 'restored', label: 'AI 修复 (restored) 优先' }
-]
 
 export function BridgeSection() {
   const settings = useBridgeSettings()
@@ -46,11 +40,55 @@ export function BridgeSection() {
   const clearIgnored = useClearBridgeIgnored()
   const [serverDraft, setServerDraft] = useState<string | null>(null)
   const [showToken, setShowToken] = useState(false)
+  const [dragKey, setDragKey] = useState<MagnetPriorityKey | null>(null)
+  const [overKey, setOverKey] = useState<MagnetPriorityKey | null>(null)
 
   const data = settings.data
+  const priorityOrder = parseMagnetPriority(data?.magnet_prefer)
   const currentServer = serverDraft ?? data?.server_url ?? ''
   const busy = settings.isLoading || update.isPending || rotate.isPending || clearIgnored.isPending
   const enabled = data?.enabled ?? false
+
+  function savePriority(nextOrder: MagnetPriorityKey[]) {
+    update.mutate(
+      { magnet_prefer: nextOrder.join(',') },
+      {
+        onSuccess: () =>
+          toast.success(
+            `已同步磁力优先级：${nextOrder.map(k => MAGNET_PRIORITY_META[k].short).join(' > ')}`
+          ),
+        onError: error => toast.error(describeApiError(error))
+      }
+    )
+  }
+
+  function movePriority(index: number, delta: -1 | 1) {
+    const target = index + delta
+    if (target < 0 || target >= priorityOrder.length) return
+    const next = [...priorityOrder]
+    const [moved] = next.splice(index, 1)
+    if (!moved) return
+    next.splice(target, 0, moved)
+    savePriority(next)
+  }
+
+  function dropPriority(targetKey: MagnetPriorityKey) {
+    if (!dragKey || dragKey === targetKey) {
+      setDragKey(null)
+      setOverKey(null)
+      return
+    }
+    const from = priorityOrder.indexOf(dragKey)
+    const to = priorityOrder.indexOf(targetKey)
+    setDragKey(null)
+    setOverKey(null)
+    if (from < 0 || to < 0) return
+    const next = [...priorityOrder]
+    const [moved] = next.splice(from, 1)
+    if (!moved) return
+    next.splice(to, 0, moved)
+    savePriority(next)
+  }
 
   const installUrl = data?.token
     ? `${window.location.origin}/api/bridge/115-jav.user.js?token=${encodeURIComponent(data.token)}`
@@ -106,9 +144,11 @@ export function BridgeSection() {
   return (
     <SettingsSection icon={<PuzzleIcon className="size-4" />} title="JavDB 油猴插件">
       <p className="text-xs leading-5 text-muted-foreground">
-        在浏览器安装 Tampermonkey / Violentmonkey 后，点击下方按钮一键安装脚本。逛 JavDB
-        时可直接透视片库、按评论数/评分/日期排序、多维筛选与多页连载翻页、磁力自动评分推荐与置顶、原地收藏夹/已看同步、唤起本机播放器、外挂字幕下载与一键挂载、Alt+K
-        片库速查及磁力/ED2K 精准离线。
+        在浏览器安装 Tampermonkey / Violentmonkey 后，点击下方按钮一键安装脚本。同时原生适配{' '}
+        <span className="text-foreground">JavDB</span> 与{' '}
+        <span className="text-foreground">Jasna-LTX 资源库 (ltxlib.dpdns.org)</span>
+        ：实时透视片库与可洗 LTX 状态、自定义磁力优先级排序与整表重排、剪贴板自动捕获磁力/ED2K
+        一键推 115 / 洗版、评论数排序、一键全载、本机播放器直连与 Alt+K 速查。
       </p>
 
       <SettingRow
@@ -123,34 +163,105 @@ export function BridgeSection() {
       </SettingRow>
 
       <SettingRow
-        title="最佳磁力推荐偏好"
-        description="Web 详情页与油猴脚本全局同步，自动置顶并高亮最符合偏好的资源"
-        inline
+        title="磁力推荐优先级排序"
+        description="拖拽或点击上下箭头自由排先后顺序，第一顺位没有时自动顺延；网页、油猴、洗版中心与 Telegram Bot 实时同步"
       >
-        <Select
-          value={data?.magnet_prefer ?? 'hd_sub'}
-          disabled={busy}
-          onValueChange={value =>
-            update.mutate(
-              { magnet_prefer: value as MagnetPrefer },
-              {
-                onSuccess: () => toast.success('已同步最佳磁力偏好（Web 与油猴脚本立即生效）'),
-                onError: error => toast.error(describeApiError(error))
-              }
-            )
-          }
-        >
-          <SelectTrigger className="w-52">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {MAGNET_PREFER_OPTIONS.map(option => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <div className="w-full space-y-2.5 sm:max-w-md">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-muted-foreground">快速预设：</span>
+            {MAGNET_PRIORITY_PRESETS.map(preset => {
+              const active = preset.order.join(',') === priorityOrder.join(',')
+              return (
+                <Button
+                  key={preset.label}
+                  type="button"
+                  size="sm"
+                  variant={active ? 'default' : 'outline'}
+                  className="h-6 px-2 text-[11px]"
+                  disabled={busy}
+                  onClick={() => savePriority(preset.order)}
+                >
+                  {preset.label}
+                </Button>
+              )
+            })}
+          </div>
+
+          <div className="space-y-1.5">
+            {priorityOrder.map((key, idx) => {
+              const meta = MAGNET_PRIORITY_META[key]
+              const isOver = overKey === key && dragKey !== key
+              return (
+                <div
+                  key={key}
+                  draggable={!busy}
+                  onDragStart={() => setDragKey(key)}
+                  onDragOver={event => {
+                    event.preventDefault()
+                    setOverKey(key)
+                  }}
+                  onDragLeave={() => {
+                    if (overKey === key) setOverKey(null)
+                  }}
+                  onDrop={event => {
+                    event.preventDefault()
+                    dropPriority(key)
+                  }}
+                  onDragEnd={() => {
+                    setDragKey(null)
+                    setOverKey(null)
+                  }}
+                  className={cn(
+                    'flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/20 px-2.5 py-2 transition-colors',
+                    !busy && 'cursor-grab active:cursor-grabbing',
+                    dragKey === key && 'opacity-50',
+                    isOver && 'border-gold bg-gold/10'
+                  )}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <GripVerticalIcon className="size-3.5 shrink-0 text-muted-foreground/60" />
+                    <span
+                      className={cn(
+                        'inline-flex size-5 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-semibold',
+                        idx === 0 ? 'bg-gold/20 text-gold' : 'bg-muted text-muted-foreground'
+                      )}
+                    >
+                      {idx + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-foreground">{meta.label}</p>
+                      <p className="truncate text-[11px] text-muted-foreground">{meta.hint}</p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-7"
+                      title="上移优先级"
+                      disabled={busy || idx === 0}
+                      onClick={() => movePriority(idx, -1)}
+                    >
+                      <ArrowUpIcon className="size-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-7"
+                      title="下移优先级"
+                      disabled={busy || idx === priorityOrder.length - 1}
+                      onClick={() => movePriority(idx, 1)}
+                    >
+                      <ArrowDownIcon className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
       </SettingRow>
 
       <SettingRow

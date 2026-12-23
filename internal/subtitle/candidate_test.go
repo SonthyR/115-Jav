@@ -73,7 +73,7 @@ func TestSubtitleCatHTMLParsing(t *testing.T) {
 		<a class="green-link" href="/download/125.srt">Download</a>
 	</div>`
 
-	items := parseSubtitleCatDetail([]byte(detailHTML), "SSIS-589 Subtitle", "https://www.subtitlecat.com")
+	items := parseSubtitleCatDetail([]byte(detailHTML), catSearchEntry{Name: "SSIS-589 Subtitle"}, "https://www.subtitlecat.com")
 	if len(items) != 2 {
 		t.Fatalf("expected simplified and traditional items, got %+v", items)
 	}

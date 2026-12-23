@@ -110,9 +110,14 @@ func (q *SubtitleQueue) process(task SubtitleTask) {
 	if err != nil {
 		q.logger.WarnContext(ctx, "export subtitles", "code", task.Target.Code, "error", err)
 	}
-	if written > 0 && q.service.mediaNotifier != nil {
-		if err := q.service.mediaNotifier.NotifyUpdated(ctx, task.Target.Dir); err != nil {
-			q.logger.ErrorContext(ctx, "persist subtitle notification", "error", err)
+	if written > 0 {
+		if q.service.notifier != nil {
+			q.service.notifier.NotifyLibraryChanged()
+		}
+		if q.service.mediaNotifier != nil {
+			if err := q.service.mediaNotifier.NotifyUpdated(ctx, task.Target.Dir); err != nil {
+				q.logger.ErrorContext(ctx, "persist subtitle notification", "error", err)
+			}
 		}
 	}
 }

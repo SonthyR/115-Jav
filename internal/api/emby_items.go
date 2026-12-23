@@ -24,11 +24,18 @@ import (
 // Emby item IDs are numbers. Movies keep their library ID; the other kinds
 // live in ranges above any movie ID, and named ones hash their name.
 const (
-	embyRootID        = 2_000_000_000
-	embyViewAll       = 2_000_000_001
-	embyViewChinese   = 2_000_000_002
-	embyViewBoxSets   = 2_000_000_003
-	embyBoxSetBase    = 3_000_000_000
+	embyRootID         = 2_000_000_000
+	embyViewAll        = 2_000_000_001
+	embyViewChinese    = 2_000_000_002
+	embyViewBoxSets    = 2_000_000_003
+	embyViewLTX        = 2_000_000_004
+	embyViewUncensored = 2_000_000_005
+	embyViewHighRated  = 2_000_000_006
+	embyViewUnwatched  = 2_000_000_007
+	embyViewFourK      = 2_000_000_008
+	embyViewRecentYear = 2_000_000_009
+	embyViewMax        = embyViewRecentYear
+	embyBoxSetBase     = 3_000_000_000
 	embyPersonBase    = 10_000_000_000
 	embyGenreBase     = 20_000_000_000
 	embyStudioBase    = 30_000_000_000
@@ -66,7 +73,7 @@ func (s *embyServer) ref(ctx context.Context, value string) (embyRef, bool) {
 		return embyRef{kind: "movie", id: id}, true
 	case id == embyRootID:
 		return embyRef{kind: "root"}, true
-	case id <= embyViewBoxSets:
+	case id <= embyViewMax:
 		return embyRef{kind: "view", id: id}, true
 	case id > embyBoxSetBase && id < embyBoxSetBase+embyNameRange:
 		return embyRef{kind: "boxset", id: id - embyBoxSetBase}, true
@@ -263,10 +270,25 @@ func movieSeconds(movie lib.Movie, progress lib.Progress) float64 {
 	return float64(movie.Duration * 60)
 }
 
-func (s *embyServer) movieItem(movie lib.Movie, state embyState) embyItem {
+func (s *embyServer) showLTXTitleBadge(ctx context.Context) bool {
+	if s.emby == nil {
+		return true
+	}
+	cfg, err := s.emby.Config(ctx)
+	if err != nil {
+		return true
+	}
+	return cfg.IsLTXTitleBadge()
+}
+
+func (s *embyServer) movieItem(movie lib.Movie, state embyState, ltxTitleBadge bool) embyItem {
 	item := newEmbyItem(strconv.Itoa(movie.ID), movie.Title, "Movie")
 	if item.Name == "" {
 		item.Name = movie.Code
+	}
+	if movie.LTX && ltxTitleBadge && !strings.Contains(strings.ToUpper(item.Name), "[LTX]") {
+		item.OriginalTitle = item.Name
+		item.Name = "[LTX] " + item.Name
 	}
 	item.SortName, item.MediaType, item.ParentId = movie.Code, "Video", strconv.Itoa(embyViewAll)
 	item.LocationType, item.VideoType, item.PlayAccess, item.CanDownload = "FileSystem", "VideoFile", "Full", true
@@ -281,6 +303,11 @@ func (s *embyServer) movieItem(movie lib.Movie, state embyState) embyItem {
 		item.PremiereDate, item.ProductionYear = embyDate(release), release.Year()
 	}
 	lines := []string{"番号：" + movie.Code}
+	if movie.LTX {
+		lines = append(lines, "版本：✨ LTX 破解")
+		item.Tags = append(item.Tags, "LTX 破解")
+		item.Taglines = []string{"✨ LTX 破解版"}
+	}
 	if movie.Series != nil {
 		lines = append(lines, "系列："+movie.Series.Name)
 		item.Tags = append(item.Tags, movie.Series.Name)
@@ -321,7 +348,17 @@ func (s *embyServer) movieItem(movie lib.Movie, state embyState) embyItem {
 }
 
 func (s *embyServer) viewItem(id int, total int, cover string) embyItem {
-	names := map[int]string{embyViewAll: "全部影片", embyViewChinese: "中文字幕", embyViewBoxSets: "收藏夹"}
+	names := map[int]string{
+		embyViewAll:        "全部影片",
+		embyViewChinese:    "中文字幕",
+		embyViewBoxSets:    "收藏夹",
+		embyViewLTX:        "LTX 破解",
+		embyViewUncensored: "无码破解",
+		embyViewHighRated:  "高分精选",
+		embyViewUnwatched:  "未看影片",
+		embyViewFourK:      "4K 高清",
+		embyViewRecentYear: "今年新片",
+	}
 	item := newEmbyItem(strconv.Itoa(id), names[id], "CollectionFolder")
 	item.CollectionType, item.IsFolder, item.ParentId = "movies", true, strconv.Itoa(embyRootID)
 	if id == embyViewBoxSets {
@@ -334,6 +371,27 @@ func (s *embyServer) viewItem(id int, total int, cover string) embyItem {
 	}
 	item.UserData = &embyUserData{Key: item.Id}
 	return item
+}
+
+func embyViewFilter(id int) lib.MovieFilter {
+	switch id {
+	case embyViewChinese:
+		return lib.MovieFilter{Chinese: true}
+	case embyViewLTX:
+		return lib.MovieFilter{LTX: "only"}
+	case embyViewUncensored:
+		return lib.MovieFilter{Uncensored: true}
+	case embyViewHighRated:
+		return lib.MovieFilter{MinRating: 4.5, Sort: "rating"}
+	case embyViewUnwatched:
+		return lib.MovieFilter{Watched: "no"}
+	case embyViewFourK:
+		return lib.MovieFilter{FourK: true}
+	case embyViewRecentYear:
+		return lib.MovieFilter{Year: time.Now().Year(), Sort: "release"}
+	default:
+		return lib.MovieFilter{}
+	}
 }
 
 func (s *embyServer) boxSetItem(collection lib.Collection) embyItem {
@@ -366,19 +424,43 @@ func (s *embyServer) rootFolder() embyItem {
 	return item
 }
 
-// viewItems lists the libraries: every movie, the Chinese subtitled ones and
-// the collections when there are any.
+// viewItems lists the libraries: always "全部影片", plus enabled smart categories
+// that currently have at least one movie, and "收藏夹" when collections exist.
 func (s *embyServer) viewItems(ctx context.Context) ([]embyItem, error) {
+	enabled := map[string]bool{"chinese": true, "boxsets": true}
+	if s.emby != nil {
+		if cfg, err := s.emby.Config(ctx); err == nil {
+			enabled = make(map[string]bool)
+			for _, key := range cfg.EffectiveClientViews() {
+				enabled[key] = true
+			}
+		}
+	}
 	var items []embyItem
-	for _, view := range []struct {
-		id      int
-		chinese bool
-	}{{embyViewAll, false}, {embyViewChinese, true}} {
-		page, err := s.library.SearchMovies(ctx, lib.MovieFilter{Page: 1, Limit: 1, Chinese: view.chinese})
+	views := []struct {
+		id  int
+		key string
+	}{
+		{embyViewAll, ""},
+		{embyViewLTX, "ltx"},
+		{embyViewChinese, "chinese"},
+		{embyViewUncensored, "uncensored"},
+		{embyViewHighRated, "high_rated"},
+		{embyViewUnwatched, "unwatched"},
+		{embyViewFourK, "four_k"},
+		{embyViewRecentYear, "recent_year"},
+	}
+	for _, view := range views {
+		if view.key != "" && !enabled[view.key] {
+			continue
+		}
+		vf := embyViewFilter(view.id)
+		vf.Page, vf.Limit = 1, 1
+		page, err := s.library.SearchMovies(ctx, vf)
 		if err != nil {
 			return nil, err
 		}
-		if page.Total == 0 && view.chinese {
+		if page.Total == 0 && view.id != embyViewAll {
 			continue
 		}
 		cover := ""
@@ -387,12 +469,14 @@ func (s *embyServer) viewItems(ctx context.Context) ([]embyItem, error) {
 		}
 		items = append(items, s.viewItem(view.id, page.Total, cover))
 	}
-	collections, err := s.library.Collections(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(collections) > 0 {
-		items = append(items, s.viewItem(embyViewBoxSets, len(collections), domain.ValueOrZero(collections[0].Cover)))
+	if enabled["boxsets"] {
+		collections, err := s.library.Collections(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if len(collections) > 0 {
+			items = append(items, s.viewItem(embyViewBoxSets, len(collections), domain.ValueOrZero(collections[0].Cover)))
+		}
 	}
 	return items, nil
 }
@@ -448,7 +532,16 @@ func (s *embyServer) movieQuery(r *embyRequest, parent embyRef) (embyMovieQuery,
 	filter.Query = strings.TrimSpace(r.q("searchterm"))
 	switch parent.kind {
 	case "view":
-		filter.Chinese = parent.id == embyViewChinese
+		vf := embyViewFilter(parent.id)
+		filter.Chinese = vf.Chinese
+		filter.LTX = vf.LTX
+		filter.Uncensored = vf.Uncensored
+		filter.MinRating = vf.MinRating
+		filter.Watched = vf.Watched
+		filter.FourK = vf.FourK
+		if vf.Year > 0 {
+			filter.Year = vf.Year
+		}
 	case "boxset":
 		filter.Collection = parent.id
 	case "person":
@@ -555,9 +648,10 @@ func (s *embyServer) movies(ctx context.Context, query embyMovieQuery, state emb
 		movies = movies[min(query.start, len(movies)):]
 		movies = movies[:min(query.limit, len(movies))]
 	}
+	ltxBadge := s.showLTXTitleBadge(ctx)
 	items := make([]embyItem, 0, len(movies))
 	for _, movie := range movies {
-		items = append(items, s.movieItem(movie, state))
+		items = append(items, s.movieItem(movie, state, ltxBadge))
 	}
 	return items, page.Total, nil
 }
@@ -713,10 +807,11 @@ func (s *embyServer) moviesByID(ctx context.Context, ids []int) ([]embyItem, err
 	for _, movie := range page.Movies {
 		found[movie.ID] = movie
 	}
+	ltxBadge := s.showLTXTitleBadge(ctx)
 	items := make([]embyItem, 0, len(ids))
 	for _, id := range ids {
 		if movie, ok := found[id]; ok {
-			items = append(items, s.movieItem(movie, state))
+			items = append(items, s.movieItem(movie, state, ltxBadge))
 		}
 	}
 	return items, nil
@@ -759,7 +854,7 @@ func (s *embyServer) lookup(r *embyRequest, value string, detail bool) (embyItem
 		if err != nil {
 			return embyItem{}, err
 		}
-		item := s.movieItem(movie, state)
+		item := s.movieItem(movie, state, s.showLTXTitleBadge(ctx))
 		if detail {
 			info, err := s.library.PlayInfo(ctx, ref.id)
 			if err != nil {
@@ -984,8 +1079,9 @@ func (s *embyServer) searchHints(r *embyRequest) {
 			r.fail(err)
 			return
 		}
+		ltxBadge := s.showLTXTitleBadge(ctx)
 		for _, movie := range page.Movies {
-			item := s.movieItem(movie, embyState{})
+			item := s.movieItem(movie, embyState{}, ltxBadge)
 			hints = append(hints, gin.H{"ItemId": item.Id, "Id": item.Id, "Name": item.Name, "Type": "Movie",
 				"MediaType": "Video", "ProductionYear": item.ProductionYear, "RunTimeTicks": item.RunTimeTicks,
 				"PrimaryImageTag": item.ImageTags["Primary"], "ThumbImageTag": item.ImageTags["Thumb"],
@@ -1062,7 +1158,9 @@ func (s *embyServer) folderImage(ctx context.Context, ref embyRef) (domain.Media
 		}
 		return domain.Media{}, os.ErrNotExist
 	}
-	page, err := s.library.SearchMovies(ctx, lib.MovieFilter{Page: 1, Limit: 1, Chinese: ref.id == embyViewChinese})
+	vf := embyViewFilter(ref.id)
+	vf.Page, vf.Limit = 1, 1
+	page, err := s.library.SearchMovies(ctx, vf)
 	if err != nil || len(page.Movies) == 0 {
 		return domain.Media{}, cmp.Or(err, os.ErrNotExist)
 	}

@@ -17,6 +17,9 @@ import (
 	"github.com/ppxb/miyabi/internal/ent/file"
 	"github.com/ppxb/miyabi/internal/ent/movie"
 	"github.com/ppxb/miyabi/internal/ent/predicate"
+	"github.com/ppxb/miyabi/internal/export"
+	"github.com/ppxb/miyabi/internal/magnet"
+	"github.com/ppxb/miyabi/internal/pan"
 )
 
 const (
@@ -39,6 +42,7 @@ type UpgradeCandidate struct {
 	FileCount   int      `json:"file_count"`
 	Chinese     bool     `json:"chinese"`
 	Uncensored  bool     `json:"uncensored"`
+	LTX         bool     `json:"ltx"`
 	Is4K        bool     `json:"is_4k"`
 	Reasons     []string `json:"reasons"`
 	Pending     bool     `json:"pending"`
@@ -46,24 +50,28 @@ type UpgradeCandidate struct {
 
 // UpgradeRecord tracks one auto-upgrade lifecycle from offline submission to old-file cleanup.
 type UpgradeRecord struct {
-	ID           string            `json:"id"`
-	MovieID      int               `json:"movie_id"`
-	Code         string            `json:"code"`
-	JavDBID      string            `json:"javdb_id,omitempty"`
-	Title        string            `json:"title"`
-	Cover        *string           `json:"cover,omitempty"`
-	Poster       *string           `json:"poster,omitempty"`
-	Status       string            `json:"status"` // pending | done | cancelled
-	OldFileIDs   []int             `json:"old_file_ids,omitempty"`
-	OldCloudIDs  []string          `json:"old_cloud_ids,omitempty"`
-	OldParentIDs map[string]string `json:"old_parent_ids,omitempty"`
-	OldSummary   string            `json:"old_summary"`
-	OldSizeBytes int64             `json:"old_size_bytes"`
-	NewSummary   string            `json:"new_summary,omitempty"`
-	NewSizeBytes int64             `json:"new_size_bytes,omitempty"`
-	Note         string            `json:"note,omitempty"`
-	CreatedAt    time.Time         `json:"created_at"`
-	CompletedAt  *time.Time        `json:"completed_at,omitempty"`
+	ID            string            `json:"id"`
+	MovieID       int               `json:"movie_id"`
+	Code          string            `json:"code"`
+	JavDBID       string            `json:"javdb_id,omitempty"`
+	Title         string            `json:"title"`
+	Cover         *string           `json:"cover,omitempty"`
+	Poster        *string           `json:"poster,omitempty"`
+	Status        string            `json:"status"` // pending | done | cancelled
+	OldFileIDs    []int             `json:"old_file_ids,omitempty"`
+	OldCloudIDs   []string          `json:"old_cloud_ids,omitempty"`
+	OldParentIDs  map[string]string `json:"old_parent_ids,omitempty"`
+	OldSummary    string            `json:"old_summary"`
+	OldSizeBytes  int64             `json:"old_size_bytes"`
+	OldChinese    bool              `json:"old_chinese,omitempty"`
+	OldUncensored bool              `json:"old_uncensored,omitempty"`
+	OldLTX        bool              `json:"old_ltx,omitempty"`
+	OldIs4K       bool              `json:"old_is_4k,omitempty"`
+	NewSummary    string            `json:"new_summary,omitempty"`
+	NewSizeBytes  int64             `json:"new_size_bytes,omitempty"`
+	Note          string            `json:"note,omitempty"`
+	CreatedAt     time.Time         `json:"created_at"`
+	CompletedAt   *time.Time        `json:"completed_at,omitempty"`
 }
 
 // UpgradeOverview bundles upgrade candidates, active/recent upgrade tickets, and counts.
@@ -75,6 +83,7 @@ type UpgradeOverview struct {
 	SmallCount    int                `json:"small_count"`
 	NoSubCount    int                `json:"no_sub_count"`
 	CensoredCount int                `json:"censored_count"`
+	NonLTXCount   int                `json:"non_ltx_count"`
 }
 
 type upgradeTracker struct {
@@ -220,6 +229,7 @@ func (s *Service) UpgradeOverview(ctx context.Context, filter string, limit int)
 		isSmall := isLowQualityVideo(summary.maxBytes, m.Duration)
 		noSub := !summary.chinese
 		censored := !summary.uncensored
+		nonLTX := !summary.ltx
 		if isSmall {
 			out.SmallCount++
 		}
@@ -228,6 +238,9 @@ func (s *Service) UpgradeOverview(ctx context.Context, filter string, limit int)
 		}
 		if censored {
 			out.CensoredCount++
+		}
+		if nonLTX {
+			out.NonLTXCount++
 		}
 
 		matched := false
@@ -238,6 +251,8 @@ func (s *Service) UpgradeOverview(ctx context.Context, filter string, limit int)
 			matched = noSub
 		case "censored":
 			matched = censored
+		case "non_ltx":
+			matched = nonLTX
 		default:
 			matched = isSmall || noSub
 		}
@@ -258,6 +273,9 @@ func (s *Service) UpgradeOverview(ctx context.Context, filter string, limit int)
 		if censored {
 			reasons = append(reasons, "有码")
 			priority += 10
+		} else if nonLTX && filter == "non_ltx" {
+			reasons = append(reasons, "非 LTX 破解")
+			priority += 8
 		}
 		rating := 0.0
 		if m.Rating != nil {
@@ -288,6 +306,7 @@ func (s *Service) UpgradeOverview(ctx context.Context, filter string, limit int)
 				FileCount:   summary.videoCount,
 				Chinese:     summary.chinese,
 				Uncensored:  summary.uncensored,
+				LTX:         summary.ltx,
 				Is4K:        summary.is4K,
 				Reasons:     reasons,
 				Pending:     pendingByMovie[m.ID],
@@ -399,9 +418,13 @@ func (s *Service) RegisterUpgrade(ctx context.Context, movieID int, javdbID, raw
 		OldFileIDs:   oldFileIDs,
 		OldCloudIDs:  oldCloudIDs,
 		OldParentIDs: oldParents,
-		OldSummary:   summary.text,
-		OldSizeBytes: summary.totalBytes,
-		Note:         strings.TrimSpace(note),
+		OldSummary:    summary.text,
+		OldSizeBytes:  summary.totalBytes,
+		OldChinese:    summary.chinese,
+		OldUncensored: summary.uncensored,
+		OldLTX:        summary.ltx,
+		OldIs4K:       summary.is4K,
+		Note:          strings.TrimSpace(note),
 		CreatedAt:    now,
 	}
 
@@ -568,6 +591,12 @@ func (s *Service) ReconcileUpgrades(ctx context.Context, filterCode string) {
 
 		hasExtSub, _ := s.database.Movie.Query().Where(movie.IDEQ(rec.MovieID), movie.HasSubtitles()).Exist(ctx)
 		newSum := summarizeMovieFiles(newVideos, hasExtSub)
+		if !newSum.chinese {
+			if attached := s.backfillUpgradeSubtitles(ctx, rec.MovieID, rec.Code, newVideos, newSum.uncensored); attached > 0 {
+				hasExtSub = true
+				newSum = summarizeMovieFiles(newVideos, hasExtSub)
+			}
+		}
 		now := time.Now()
 		rec.Status = "done"
 		rec.NewSummary = newSum.text
@@ -609,12 +638,51 @@ func (s *Service) ReconcileUpgrades(ctx context.Context, filterCode string) {
 	}
 }
 
+// backfillUpgradeSubtitles automatically fetches and attaches online Chinese subtitles
+// when an upgraded version (such as an unsubbed LTX release) replaces a previously subbed copy.
+func (s *Service) backfillUpgradeSubtitles(ctx context.Context, movieID int, code string, videos []*ent.File, uncensored bool) int {
+	if s.subExporter == nil || s.exportMgr == nil || len(videos) == 0 {
+		return 0
+	}
+	embyDir := strings.TrimSpace(s.exportMgr.Config().EmbyDir)
+	if embyDir == "" {
+		return 0
+	}
+	durMin := 0
+	if m, err := s.database.Movie.Query().Where(movie.IDEQ(movieID)).Select(movie.FieldDuration).First(ctx); err == nil && m.Duration != nil && *m.Duration > 0 {
+		durMin = *m.Duration
+	}
+	panFiles := make([]pan.File, len(videos))
+	for i, f := range videos {
+		panFiles[i] = pan.File{Name: f.Name}
+	}
+	subCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	target := subtitlemeta.Target{
+		Dir:             export.EmbyMovieDir(embyDir, code),
+		Stem:            export.MediaStem(code, panFiles),
+		Code:            code,
+		Uncensored:      uncensored,
+		DurationMinutes: durMin,
+	}
+	written, err := s.subExporter.Export(subCtx, movieID, target)
+	if err != nil {
+		slog.WarnContext(ctx, "auto-backfill subtitles after upgrade failed", "code", code, "error", err)
+		return 0
+	}
+	if written > 0 {
+		slog.InfoContext(ctx, "auto-attached subtitles after upgrade", "code", code, "written", written)
+	}
+	return written
+}
+
 type fileSummary struct {
 	totalBytes int64
 	maxBytes   int64
 	videoCount int
 	chinese    bool
 	uncensored bool
+	ltx        bool
 	is4K       bool
 	text       string
 }
@@ -641,6 +709,10 @@ func summarizeMovieFiles(files []*ent.File, hasExternalSub bool) fileSummary {
 		if hasChineseMark(f.Name) {
 			out.chinese = true
 		}
+		if magnet.IsLTX(f.Name) {
+			out.ltx = true
+			out.uncensored = true
+		}
 		if subtitlemeta.IsUncensored(f.Name) {
 			out.uncensored = true
 		}
@@ -655,7 +727,9 @@ func summarizeMovieFiles(files []*ent.File, hasExternalSub bool) fileSummary {
 	if out.is4K {
 		parts = append(parts, "4K")
 	}
-	if out.uncensored {
+	if out.ltx {
+		parts = append(parts, "LTX")
+	} else if out.uncensored {
 		parts = append(parts, "无码")
 	}
 	if out.chinese {

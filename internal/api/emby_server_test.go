@@ -431,3 +431,22 @@ func TestLiteServersReportLiteAndServeNoEmbyAPI(t *testing.T) {
 		t.Fatalf("emby answered: %d %s", response.Code, response.Body.String())
 	}
 }
+
+func TestEmbySurfacesLTXBadgeAndMediaSource(t *testing.T) {
+	server := newEmbyTestServer(t, "secret")
+	server.library.movies[0].LTX = true
+	server.library.files[1] = []lib.PlayFile{{FileID: "ltx1", Name: "ABP-001-U-LTX.mp4", Size: 6_000_000_000}}
+
+	var movie embyItem
+	server.get(t, "/emby/Users/u/Items/1", &movie)
+	if movie.Name != "[LTX] ABP-001 First" || movie.OriginalTitle != "ABP-001 First" {
+		t.Fatalf("unexpected LTX title: name=%q orig=%q", movie.Name, movie.OriginalTitle)
+	}
+	if !slices.Contains(movie.Tags, "LTX 破解") || len(movie.Taglines) == 0 || !strings.Contains(movie.Overview, "LTX 破解") {
+		t.Fatalf("missing LTX metadata: tags=%v taglines=%v overview=%q", movie.Tags, movie.Taglines, movie.Overview)
+	}
+	if len(movie.MediaSources) != 1 || !strings.HasPrefix(movie.MediaSources[0].Name, "LTX · ") ||
+		movie.MediaSources[0].MediaStreams[0].DisplayTitle != "LTX · MP4" {
+		t.Fatalf("unexpected LTX media source: %+v", movie.MediaSources)
+	}
+}

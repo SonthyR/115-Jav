@@ -29,6 +29,7 @@ type InsightsOverview struct {
 	ChineseCount      int     `json:"chinese_count"`
 	ExternalSubCount  int     `json:"external_sub_count"`
 	UncensoredCount   int     `json:"uncensored_count"`
+	LTXCount          int     `json:"ltx_count"`
 	FourKCount        int     `json:"four_k_count"`
 	SmallVideoCount   int     `json:"small_video_count"`
 	ScrapeFailedCount int     `json:"scrape_failed_count"`
@@ -68,6 +69,7 @@ type InsightMovie struct {
 	FileCount  int     `json:"file_count"`
 	Chinese    bool    `json:"chinese"`
 	Uncensored bool    `json:"uncensored"`
+	LTX        bool    `json:"ltx"`
 	Is4K       bool    `json:"is_4k"`
 }
 
@@ -192,6 +194,9 @@ func (s *Service) Insights(ctx context.Context) (LibraryInsights, error) {
 		if summary.uncensored {
 			overview.UncensoredCount++
 		}
+		if summary.ltx {
+			overview.LTXCount++
+		}
 		if summary.is4K {
 			overview.FourKCount++
 		}
@@ -254,6 +259,7 @@ func (s *Service) Insights(ctx context.Context) (LibraryInsights, error) {
 				FileCount:  summary.videoCount,
 				Chinese:    summary.chinese,
 				Uncensored: summary.uncensored,
+				LTX:        summary.ltx,
 				Is4K:       summary.is4K,
 			})
 		}

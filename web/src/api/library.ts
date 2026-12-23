@@ -40,6 +40,8 @@ export type LibraryMovie = {
   file_count: number
   // A video's name marks Chinese subtitles.
   chinese?: boolean
+  // A video's name marks an LTX / Jasna decensored release.
+  ltx?: boolean
   // Watched to the end, here or in an Emby client.
   played?: boolean
 }
@@ -87,12 +89,14 @@ export type LibraryFilter = {
   watched?: LibraryWatched
   problem?: LibraryProblem
   subtitle?: LibrarySubtitle
+  ltx?: LibraryLTX
 }
 
 export type LibraryWatched = 'yes' | 'no'
 // Movies needing attention: failed scrapes, no artwork, or several videos.
 export type LibraryProblem = 'failed' | 'nocover' | 'versions'
 export type LibrarySubtitle = 'has' | 'external' | 'missing'
+export type LibraryLTX = 'only' | 'none'
 
 export type LibraryFacetKind = 'actor' | 'maker' | 'series' | 'tag' | 'year'
 
@@ -151,7 +155,8 @@ export function useLibraryMovies(
           collection: filter.collection,
           watched: filter.watched,
           problem: filter.problem,
-          subtitle: filter.subtitle
+          subtitle: filter.subtitle,
+          ltx: filter.ltx
         },
         signal
       ),
@@ -223,6 +228,7 @@ export type AuditFile = {
   size: number
   chinese: boolean
   uncensored: boolean
+  ltx: boolean
   is_4k: boolean
   score: number
   recommended_keep: boolean
@@ -313,8 +319,11 @@ export function useDeleteAuditFiles() {
   })
 }
 
+export type SubtitleBatchMode = 'missing' | 'fix_invalid' | 'upgrade_online'
+
 export type SubtitleBatchStatus = {
   running: boolean
+  mode?: SubtitleBatchMode
   total: number
   processed: number
   attached: number
@@ -322,6 +331,7 @@ export type SubtitleBatchStatus = {
   failed: number
   current_code?: string
   missing_count: number
+  online_movie_count: number
   last_error?: string
 }
 
@@ -338,8 +348,8 @@ export function useSubtitleBatchState(enabled: boolean) {
 export function useStartSubtitleBatch() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (limit: number) =>
-      apiPost<SubtitleBatchStatus>('/api/library/subtitles/batch', { limit }),
+    mutationFn: ({ limit, mode }: { limit: number; mode: SubtitleBatchMode }) =>
+      apiPost<SubtitleBatchStatus>('/api/library/subtitles/batch', { limit, mode }),
     onSuccess: status => {
       queryClient.setQueryData([...libraryKeys.all, 'subtitle-batch'], status)
     }
@@ -395,6 +405,7 @@ export type InsightsOverview = {
   chinese_count: number
   external_sub_count: number
   uncensored_count: number
+  ltx_count: number
   four_k_count: number
   small_video_count: number
   scrape_failed_count: number
@@ -430,6 +441,7 @@ export type InsightMovie = {
   file_count: number
   chinese: boolean
   uncensored: boolean
+  ltx: boolean
   is_4k: boolean
 }
 
@@ -455,7 +467,7 @@ export function useLibraryInsights(enabled = true) {
   })
 }
 
-export type UpgradeFilter = 'all' | 'small' | 'no_sub' | 'censored'
+export type UpgradeFilter = 'all' | 'small' | 'no_sub' | 'censored' | 'non_ltx'
 
 export type UpgradeCandidate = {
   id: number
@@ -470,6 +482,7 @@ export type UpgradeCandidate = {
   file_count: number
   chinese: boolean
   uncensored: boolean
+  ltx: boolean
   is_4k: boolean
   reasons: string[]
   pending: boolean
@@ -501,6 +514,7 @@ export type UpgradeOverview = {
   small_count: number
   no_sub_count: number
   censored_count: number
+  non_ltx_count: number
 }
 
 export function useLibraryUpgrades(filter: UpgradeFilter, enabled = true) {

@@ -6,7 +6,7 @@ import {
   type QueryClient
 } from '@tanstack/react-query'
 
-import { apiGet, apiPost } from '@/api/client'
+import { apiDelete, apiGet, apiPost } from '@/api/client'
 
 export type JavDBAccount = {
   configured: boolean
@@ -57,4 +57,14 @@ export function loginJavDBOptions(queryClient: QueryClient) {
 
 export function useLoginJavDB() {
   return useMutation(loginJavDBOptions(useQueryClient()))
+}
+
+export function useClearJavDBAccount() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiDelete<JavDBAccount>('/api/settings/javdb'),
+    onSuccess: account => {
+      queryClient.setQueryData(javdbKeys.account, account)
+    }
+  })
 }

@@ -81,8 +81,13 @@ func New(
 	if err != nil {
 		return nil, err
 	}
-	if found && stored.Username != "" && stored.Password != "" {
-		account = stored
+	if found {
+		if stored.Username != "" && stored.Password != "" {
+			account = stored
+		} else {
+			// Explicit logout saved empty credentials; stay anonymous even if env vars exist.
+			account = javdb.Credentials{}
+		}
 	}
 
 	device, _, err := database.LoadSetting[javdb.DeviceCredentials](ctx, db, javdbDeviceAuthSetting)
@@ -224,6 +229,17 @@ func (service *Service) UpdateJavDBAccount(ctx context.Context, username, passwo
 	}
 	if err := database.SaveSetting(ctx, service.database, javdbAccountSetting, account); err != nil {
 		return fmt.Errorf("save JavDB account: %w", err)
+	}
+	return nil
+}
+
+// ClearJavDBAccount signs out the saved JavDB account and switches back to anonymous mode.
+func (service *Service) ClearJavDBAccount(ctx context.Context) error {
+	if clearer, ok := service.javdb.(interface{ ClearCredentials() }); ok {
+		clearer.ClearCredentials()
+	}
+	if err := database.SaveSetting(ctx, service.database, javdbAccountSetting, javdb.Credentials{}); err != nil {
+		return fmt.Errorf("clear JavDB account: %w", err)
 	}
 	return nil
 }

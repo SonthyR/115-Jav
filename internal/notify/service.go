@@ -40,16 +40,18 @@ const (
 
 // Config stores user-configurable notification channels and event toggles.
 type Config struct {
-	Enabled           bool   `json:"enabled"`
-	TelegramBotToken  string `json:"telegram_bot_token"`
-	TelegramChatID    string `json:"telegram_chat_id"`
-	BarkURL           string `json:"bark_url"`
-	WebhookURL        string `json:"webhook_url"`
-	OnOrganizeSuccess bool   `json:"on_organize_success"`
-	OnOrganizeFailed  bool   `json:"on_organize_failed"`
-	OnOfflineFailed   bool   `json:"on_offline_failed"`
-	OnJavDBAuth       bool   `json:"on_javdb_auth"`
-	OnPanAuth         bool   `json:"on_pan_auth"`
+	Enabled              bool   `json:"enabled"`
+	TelegramBotToken     string `json:"telegram_bot_token"`
+	TelegramChatID       string `json:"telegram_chat_id"`
+	TelegramBotEnabled   bool   `json:"telegram_bot_enabled"`
+	TelegramAllowedUsers string `json:"telegram_allowed_users"`
+	BarkURL              string `json:"bark_url"`
+	WebhookURL           string `json:"webhook_url"`
+	OnOrganizeSuccess    bool   `json:"on_organize_success"`
+	OnOrganizeFailed     bool   `json:"on_organize_failed"`
+	OnOfflineFailed      bool   `json:"on_offline_failed"`
+	OnJavDBAuth          bool   `json:"on_javdb_auth"`
+	OnPanAuth            bool   `json:"on_pan_auth"`
 }
 
 func defaultConfig() Config {
@@ -65,6 +67,7 @@ func defaultConfig() Config {
 func (c Config) normalized() Config {
 	c.TelegramBotToken = strings.TrimSpace(c.TelegramBotToken)
 	c.TelegramChatID = strings.TrimSpace(c.TelegramChatID)
+	c.TelegramAllowedUsers = strings.TrimSpace(c.TelegramAllowedUsers)
 	c.BarkURL = strings.TrimRight(strings.TrimSpace(c.BarkURL), "/")
 	c.WebhookURL = strings.TrimSpace(c.WebhookURL)
 	return c
@@ -81,7 +84,10 @@ func (c Config) validate() error {
 			return err
 		}
 	}
-	if (c.TelegramBotToken == "") != (c.TelegramChatID == "") {
+	if c.TelegramBotEnabled && c.TelegramBotToken == "" {
+		return domain.E(domain.KindInvalid, "开启 Telegram 双向 Bot 需先填写 Bot Token", nil)
+	}
+	if !c.TelegramBotEnabled && (c.TelegramBotToken == "") != (c.TelegramChatID == "") {
 		return domain.E(domain.KindInvalid, "Telegram Bot Token 和 Chat ID 需成对填写", nil)
 	}
 	return nil
@@ -133,6 +139,14 @@ type Service struct {
 	cfg      Config
 	lastSent map[Event]time.Time
 	now      func() time.Time
+	onChange func()
+}
+
+// SetOnChange registers a callback invoked whenever settings are updated.
+func (s *Service) SetOnChange(fn func()) {
+	s.mu.Lock()
+	s.onChange = fn
+	s.mu.Unlock()
 }
 
 // New loads persisted notification settings and returns a ready Service.
@@ -175,7 +189,11 @@ func (s *Service) Update(ctx context.Context, next Config) (Config, error) {
 	}
 	s.mu.Lock()
 	s.cfg = next
+	cb := s.onChange
 	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
 	return next, nil
 }
 

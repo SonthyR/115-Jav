@@ -3,7 +3,14 @@ import { LoaderCircleIcon, RefreshCwIcon, TvMinimalIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { describeApiError } from '@/api/client'
-import { type EmbyConfig, useEmbyConfig, useTestEmbyConfig, useUpdateEmbyConfig } from '@/api/emby'
+import {
+  type EmbyClientViewKey,
+  type EmbyConfig,
+  useEmbyConfig,
+  useTestEmbyConfig,
+  useUpdateEmbyClientViews,
+  useUpdateEmbyConfig
+} from '@/api/emby'
 import { InlineError } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -34,12 +41,66 @@ function configToFormData(config?: EmbyConfig | null): EmbyFormData {
   }
 }
 
+const EMBY_VIEW_OPTIONS: Array<{ key: EmbyClientViewKey; label: string; hint: string }> = [
+  { key: 'ltx', label: '✨ LTX 破解', hint: 'LTX / Jasna AI 去码版' },
+  { key: 'chinese', label: '中文字幕', hint: '含中字标记或外挂中字' },
+  { key: 'uncensored', label: '无码破解', hint: '无码流出、-U/-UC 与 LTX' },
+  { key: 'high_rated', label: '高分精选', hint: '评分 ≥ 4.5 的高口碑影片' },
+  { key: 'unwatched', label: '未看影片', hint: '尚未播完的影片' },
+  { key: 'four_k', label: '4K 高清', hint: '有 4K/2160P 时自动显示' },
+  { key: 'recent_year', label: '今年新片', hint: '当年发行的新作' },
+  { key: 'boxsets', label: '收藏夹', hint: '自定义合集（有创建时显示）' }
+]
+
+const DEFAULT_CLIENT_VIEWS: EmbyClientViewKey[] = [
+  'chinese',
+  'ltx',
+  'uncensored',
+  'high_rated',
+  'unwatched',
+  'four_k',
+  'boxsets'
+]
+
 export function EmbySection() {
   const emby = useEmbyConfig()
   const updateConfig = useUpdateEmbyConfig()
+  const updateViews = useUpdateEmbyClientViews()
   const testConfig = useTestEmbyConfig()
 
   const config = emby.data
+  const activeViews = config?.client_views ?? DEFAULT_CLIENT_VIEWS
+  const ltxTitleBadge = config?.ltx_title_badge ?? true
+
+  function toggleClientView(key: EmbyClientViewKey) {
+    const exists = activeViews.includes(key)
+    const next = exists ? activeViews.filter(v => v !== key) : [...activeViews, key]
+    updateViews.mutate(
+      { views: next },
+      {
+        onSuccess: () => {
+          toast.success('Emby 客户端分类已更新，在播放器下拉刷新即可生效')
+        },
+        onError: error => toast.error(describeApiError(error))
+      }
+    )
+  }
+
+  function toggleLtxTitleBadge(checked: boolean) {
+    updateViews.mutate(
+      { ltx_title_badge: checked },
+      {
+        onSuccess: () => {
+          toast.success(
+            checked
+              ? '已开启 Emby 客户端 [LTX] 标题标识，播放器刷新后生效'
+              : '已关闭 Emby 客户端 [LTX] 标题前缀（详情标签仍保留）'
+          )
+        },
+        onError: error => toast.error(describeApiError(error))
+      }
+    )
+  }
   const initial = useMemo(() => configToFormData(config), [config])
   const [form, setForm] = useState<EmbyFormData | null>(null)
 
@@ -177,6 +238,54 @@ export function EmbySection() {
 
   return (
     <SettingsSection icon={<TvMinimalIcon className="size-4" />} title="Emby">
+      <div className="space-y-3 rounded-xl border border-border/70 bg-muted/20 p-4">
+        <div className="space-y-1">
+          <div className="text-sm font-medium">内置 Emby 客户端分类</div>
+          <p className="text-xs leading-5 text-muted-foreground">
+            控制 Infuse / VidHub / SenPlayer / Emby
+            连接本服务时首页显示的媒体库分类（全部影片始终保留，数量为 0 的分类自动隐藏）
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-3 py-1 text-xs font-medium text-muted-foreground">
+            全部影片（默认保留）
+          </span>
+          {EMBY_VIEW_OPTIONS.map(opt => {
+            const on = activeViews.includes(opt.key)
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                title={opt.hint}
+                disabled={emby.isLoading || updateViews.isPending}
+                onClick={() => toggleClientView(opt.key)}
+                className={
+                  on
+                    ? 'inline-flex items-center rounded-full border border-foreground bg-foreground px-3 py-1 text-xs font-medium text-background transition-colors hover:opacity-90 disabled:opacity-50'
+                    : 'inline-flex items-center rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground disabled:opacity-50'
+                }
+              >
+                {on ? '✓ ' : '+ '}
+                {opt.label}
+              </button>
+            )
+          })}
+        </div>
+        <div className="border-t border-border/60 pt-3">
+          <SettingRow
+            title="标题透出 [LTX] 标识"
+            description="在 Infuse / VidHub / SenPlayer 等播放器浏览「全部影片」时，LTX 破解版自动在标题前显示 [LTX]（详情页始终保留「LTX 破解」标签与版本名，不改原文件名）"
+            inline
+          >
+            <Switch
+              checked={ltxTitleBadge}
+              disabled={emby.isLoading || updateViews.isPending}
+              onCheckedChange={toggleLtxTitleBadge}
+            />
+          </SettingRow>
+        </div>
+      </div>
+
       <SettingRow
         title="启用 Emby"
         description="媒体扫描与刮削完成后，主动通知 Emby 增量刷新"

@@ -1,5 +1,6 @@
 import type {
   LibraryFilter,
+  LibraryLTX,
   LibraryProblem,
   LibrarySort,
   LibrarySubtitle,
@@ -13,6 +14,7 @@ const sorts: LibrarySort[] = ['added', 'release', 'code', 'rating']
 const watched: LibraryWatched[] = ['yes', 'no']
 const problems: LibraryProblem[] = ['failed', 'nocover', 'versions']
 const subtitles: LibrarySubtitle[] = ['has', 'external', 'missing']
+const ltxModes: LibraryLTX[] = ['only', 'none']
 
 function text(value: unknown) {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, 200) : undefined
@@ -40,5 +42,6 @@ export function parseLibrarySearch(search: Record<string, unknown>): LibrarySear
     result.problem = search.problem as LibraryProblem
   if (subtitles.includes(search.subtitle as LibrarySubtitle))
     result.subtitle = search.subtitle as LibrarySubtitle
+  if (ltxModes.includes(search.ltx as LibraryLTX)) result.ltx = search.ltx as LibraryLTX
   return result
 }

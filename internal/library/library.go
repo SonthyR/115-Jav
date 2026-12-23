@@ -20,11 +20,13 @@ import (
 	"github.com/ppxb/miyabi/internal/ent/movie"
 	"github.com/ppxb/miyabi/internal/ent/playbackprogress"
 	"github.com/ppxb/miyabi/internal/ent/predicate"
+	entsubtitle "github.com/ppxb/miyabi/internal/ent/subtitle"
 	"github.com/ppxb/miyabi/internal/ent/tag"
 	"github.com/ppxb/miyabi/internal/ent/task"
 	"github.com/ppxb/miyabi/internal/export"
 	mediaimage "github.com/ppxb/miyabi/internal/image"
 	"github.com/ppxb/miyabi/internal/library/scan"
+	"github.com/ppxb/miyabi/internal/magnet"
 	"github.com/ppxb/miyabi/internal/syncx"
 	"github.com/ppxb/miyabi/internal/tasks"
 )
@@ -63,6 +65,8 @@ type Movie struct {
 	FileCount int `json:"file_count"`
 	// Chinese marks a movie with a video named as having Chinese subtitles.
 	Chinese bool `json:"chinese,omitempty"`
+	// LTX marks a movie with an LTX / Jasna decensored video file.
+	LTX bool `json:"ltx,omitempty"`
 	// Played marks a movie watched to the end, here or in an Emby client.
 	Played  bool      `json:"played,omitempty"`
 	AddedAt time.Time `json:"-"`
@@ -195,6 +199,9 @@ func (s *Service) Scan(ctx context.Context, job tasks.Job) error {
 		return err
 	}
 	s.ReconcileUpgrades(ctx, payload.Code)
+	if payload.Code != "" {
+		go s.autoBackfillMovieSubtitle(context.WithoutCancel(ctx), payload.Code)
+	}
 	return nil
 }
 
@@ -278,6 +285,12 @@ type MovieFilter struct {
 	// Subtitle narrows by subtitle presence: "external" (attached external subtitle),
 	// "has" (either hardcoded Chinese mark or external subtitle), or "missing" (neither).
 	Subtitle string
+	// LTX narrows by LTX decensored release: "only" or "none".
+	LTX string
+	// Uncensored keeps movies with uncensored/decensored/LTX markers in filenames.
+	Uncensored bool
+	// FourK keeps movies with 4K/2160P markers in filenames.
+	FourK bool
 	// MinRating keeps movies with rating >= MinRating.
 	MinRating float64
 }
@@ -286,6 +299,18 @@ type MovieFilter struct {
 // substrings SQLite can match: -C and -UC as organizing names them, and a
 // ch glued to the code (pred-709ch.mp4) as many releases do.
 var chineseMarks = []string{"-c.", "-c-", "-c_", "-c ", "_c.", "-uc.", "-uc-", "ch.", "-ch-", "中字", "中文字幕"}
+
+// ltxMarks are SQLite-friendly substrings identifying LTX / Jasna decensored files
+// without falsely matching a movie code prefix like LTX-001.
+var ltxMarks = []string{"-ltx", "_ltx", ".ltx", " ltx", "jasna"}
+
+var uncensoredMarks = []string{
+	"-u.", "-u-", "-u_", "_u.", "-uc.", "-uc-", "-uc_", "_uc.",
+	"-ltx", "_ltx", ".ltx", " ltx", "jasna",
+	"无码", "無碼", "破解", "uncensored", "leaked",
+}
+
+var fourKMarks = []string{"-4k", "_4k", ".4k", " 4k", "2160p"}
 
 func hasChineseMark(name string) bool {
 	name = strings.ToLower(name)
@@ -323,6 +348,34 @@ func (s *Service) SearchMovies(ctx context.Context, filter MovieFilter) (Page, e
 			marks[i] = file.NameContainsFold(mark)
 		}
 		where = append(where, movie.Not(movie.HasFilesWith(scope, file.Or(marks...))), movie.Not(movie.HasSubtitles()))
+	}
+	switch filter.LTX {
+	case "only":
+		marks := make([]predicate.File, len(ltxMarks))
+		for i, mark := range ltxMarks {
+			marks[i] = file.NameContainsFold(mark)
+		}
+		where = append(where, movie.HasFilesWith(scope, file.Or(marks...)))
+	case "none":
+		marks := make([]predicate.File, len(ltxMarks))
+		for i, mark := range ltxMarks {
+			marks[i] = file.NameContainsFold(mark)
+		}
+		where = append(where, movie.Not(movie.HasFilesWith(scope, file.Or(marks...))))
+	}
+	if filter.Uncensored {
+		marks := make([]predicate.File, len(uncensoredMarks))
+		for i, mark := range uncensoredMarks {
+			marks[i] = file.NameContainsFold(mark)
+		}
+		where = append(where, movie.HasFilesWith(scope, file.Or(marks...)))
+	}
+	if filter.FourK {
+		marks := make([]predicate.File, len(fourKMarks))
+		for i, mark := range fourKMarks {
+			marks[i] = file.NameContainsFold(mark)
+		}
+		where = append(where, movie.HasFilesWith(scope, file.Or(marks...)))
 	}
 	if filter.MinRating > 0 {
 		where = append(where, movie.RatingGTE(filter.MinRating))
@@ -431,6 +484,7 @@ func (s *Service) SearchMovies(ctx context.Context, filter MovieFilter) (Page, e
 			Tags:   make([]Tag, 0, len(record.Edges.Tags)), ScrapeStatus: record.ScrapeStatus,
 			FileCount: len(record.Edges.Files), AddedAt: record.CreatedAt,
 			Chinese: slices.ContainsFunc(record.Edges.Files, func(video *ent.File) bool { return hasChineseMark(video.Name) }),
+			LTX:     slices.ContainsFunc(record.Edges.Files, func(video *ent.File) bool { return magnet.IsLTX(video.Name) }),
 		}
 		if record.ReleaseDate != nil {
 			item.ReleaseDate = record.ReleaseDate.Format(time.DateOnly)
@@ -454,8 +508,17 @@ func (s *Service) SearchMovies(ctx context.Context, filter MovieFilter) (Page, e
 	if err != nil {
 		return result, fmt.Errorf("read watched movies: %w", err)
 	}
+	extSubbed, err := s.database.Subtitle.Query().
+		Where(entsubtitle.MovieIDIn(ids...), entsubtitle.StoragePathNEQ("")).
+		Select(entsubtitle.FieldMovieID).Ints(ctx)
+	if err != nil {
+		return result, fmt.Errorf("read movie subtitles: %w", err)
+	}
 	for i := range result.Movies {
 		result.Movies[i].Played = slices.Contains(played, result.Movies[i].ID)
+		if !result.Movies[i].Chinese && slices.Contains(extSubbed, result.Movies[i].ID) {
+			result.Movies[i].Chinese = true
+		}
 	}
 	result.HasMore = offset+len(result.Movies) < result.Total
 	return result, nil

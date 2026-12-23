@@ -94,6 +94,8 @@ func sourceOrder(id string) int {
 	switch id {
 	case "fanza":
 		return -1
+	case "javbus":
+		return 1
 	default:
 		return 0
 	}
@@ -143,10 +145,20 @@ func (s *Service) UpdateSettings(ctx context.Context, settings []SourceSetting) 
 // for catalogue identities; official sources supply artwork and missing fields.
 // A network failure never permits a weaker identity.
 func (s *Service) Resolve(ctx context.Context, ref domain.MovieRef) (domain.MovieMetadata, error) {
-	settings := s.Settings()
+	configured := s.Settings()
+	var settings []SourceSetting
+	var fallbacks []SourceSetting
+	for _, item := range configured {
+		if sourceOrder(item.ID) > 0 {
+			fallbacks = append(fallbacks, item)
+		} else {
+			settings = append(settings, item)
+		}
+	}
 	if s.sources["javdb"] != nil {
 		settings = append(settings, SourceSetting{ID: "javdb", Enabled: true})
 	}
+	settings = append(settings, fallbacks...)
 	var failures []error
 	var failedSources []string
 	var ambiguous error

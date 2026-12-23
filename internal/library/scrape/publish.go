@@ -140,12 +140,29 @@ func (service *Service) publishMovie(ctx context.Context, sess drive.Session, jo
 	if service.sidecars != nil {
 		service.sidecars.PublishSidecars(ctx, directories, input.Document, videos, poster, fanart, input.Rebuild)
 	}
-	subTask := service.subtitleTask(input.MetadataPayload, videos)
+	var subTask *SubtitleTask
+	if service.autoFetchSubtitles(ctx) {
+		subTask = service.subtitleTask(input.MetadataPayload, videos)
+		if subTask != nil && input.Document.Runtime > 0 {
+			subTask.Target.DurationMinutes = input.Document.Runtime
+		}
+	}
 
 	if service.notifier != nil {
 		service.notifier.NotifyLibraryChanged()
 	}
 	return subTask, nil
+}
+
+func (service *Service) autoFetchSubtitles(ctx context.Context) bool {
+	if service.db == nil {
+		return true
+	}
+	cfg, found, err := database.LoadSetting[subtitlemeta.Settings](ctx, service.db, subtitlemeta.AutoFetchSettingKey)
+	if err != nil || !found {
+		return true
+	}
+	return cfg.AutoFetch
 }
 
 // subtitleTask targets the .strm exported for a movie's video. Multi-part

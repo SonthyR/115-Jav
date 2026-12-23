@@ -71,6 +71,10 @@ function WatchMovieContent({ id, movie }: { id: number; movie: LibraryMovieDetai
   const mark = useMarkPlayed(id)
   const upgrade = useStartMovieUpgrade()
   const files = play.data?.files ?? []
+  const isLtx = files.some(f => {
+    const cleaned = f.name.replace(/(^|[^a-z0-9])ltx-\d{2,}($|[^a-z0-9])/gi, ' ')
+    return /(^|[^a-z0-9])(ltx(2(\.\d)?)?|jasna)($|[^a-z0-9])/i.test(cleaned)
+  })
   const progress = play.data?.progress
   const resumable = progress && progress.position > 10
   const resumeFile = files.findIndex(file => file.file_id === progress?.file_id)
@@ -125,6 +129,11 @@ function WatchMovieContent({ id, movie }: { id: number; movie: LibraryMovieDetai
           <div className="mt-auto max-w-[780px] space-y-5 pt-12">
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs tracking-[0.03em] text-white/60 tabular-nums">
               <span className="text-white">{movie.code}</span>
+              {isLtx ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/50 bg-violet-600/80 px-2 py-0.5 text-[11px] font-semibold text-white">
+                  ✨ LTX 破解
+                </span>
+              ) : null}
               {year ? <span>{year}</span> : null}
               {movie.duration > 0 ? <span>{movie.duration} 分钟</span> : null}
               {movie.rating > 0 ? (
@@ -272,7 +281,7 @@ function WatchMovieContent({ id, movie }: { id: number; movie: LibraryMovieDetai
 
           {lite ? null : (
             <aside className="min-w-0 space-y-9 lg:sticky lg:top-20">
-              <MagnetPanel movieID={movie.id} libraryMovieId={id} />
+              <MagnetPanel movieID={movie.id} code={movie.code} libraryMovieId={id} />
               {!play.data ? null : (
                 <section className="space-y-3">
                   <div className="flex items-baseline justify-between gap-3">
@@ -334,11 +343,20 @@ function SectionLabel({ children }: { children: ReactNode }) {
   return <h2 className={panelLabel}>{children}</h2>
 }
 
-function MagnetPanel({ movieID, libraryMovieId }: { movieID: string; libraryMovieId: number }) {
+function MagnetPanel({
+  movieID,
+  code,
+  libraryMovieId
+}: {
+  movieID: string
+  code: string
+  libraryMovieId: number
+}) {
   const magnets = useDiscoverMagnets(movieID)
   return (
     <MovieMagnets
       movieID={movieID}
+      code={code}
       libraryMovieId={libraryMovieId}
       query={magnets}
       showSubscription={false}

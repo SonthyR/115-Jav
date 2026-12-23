@@ -7,7 +7,7 @@ import (
 )
 
 var (
-	srtTime  = regexp.MustCompile(`(\d{1,2}:)?(\d{1,2}):(\d{2})[,.](\d{1,3})`)
+	srtTime  = regexp.MustCompile(`(\d{1,2}:)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})`)
 	assTag   = regexp.MustCompile(`\{[^}]*\}`)
 	assClock = regexp.MustCompile(`^(\d+):(\d{2}):(\d{2})[.:](\d{1,3})$`)
 )
@@ -46,7 +46,7 @@ func vttStamp(parts []string) string {
 		// ASS uses centiseconds.
 		millis = parts[4] + "0"
 	}
-	return pad(hours) + ":" + pad(parts[2]) + ":" + parts[3] + "." + millis
+	return pad(hours) + ":" + pad(parts[2]) + ":" + pad(parts[3]) + "." + millis
 }
 
 func pad(value string) string {

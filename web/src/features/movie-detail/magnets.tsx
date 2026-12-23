@@ -10,7 +10,12 @@ import {
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 
-import { type MagnetPrefer, useBridgeSettings } from '@/api/bridge'
+import {
+  formatMagnetPrioritySummary,
+  type MagnetPrefer,
+  parseMagnetPriority,
+  useBridgeSettings
+} from '@/api/bridge'
 import type { DiscoverMagnet, useDiscoverMagnets } from '@/api/discover'
 import { describeApiError, isPanUnauthorized } from '@/api/client'
 import { useStartMovieUpgrade } from '@/api/library'
@@ -44,11 +49,13 @@ const phaseLabels: Record<OfflineSubmission['phase'], string> = {
 
 export function MovieMagnets({
   movieID,
+  code,
   query,
   showSubscription = true,
   libraryMovieId
 }: {
   movieID: string
+  code?: string
   query: ReturnType<typeof useDiscoverMagnets>
   showSubscription?: boolean
   libraryMovieId?: number
@@ -73,7 +80,8 @@ export function MovieMagnets({
       (a, b) => scoreMagnet(b, magnetPrefer) - scoreMagnet(a, magnetPrefer) || b.size - a.size
     )
   }, [query.data, magnetPrefer])
-  const bestHash = rankedMagnets.length > 0 ? rankedMagnets[0]!.hash : ''
+  const bestHash =
+    rankedMagnets.length > 0 && !isMismatchMagnet(rankedMagnets[0]!) ? rankedMagnets[0]!.hash : ''
   const visibleMagnets = expanded ? rankedMagnets : rankedMagnets.slice(0, collapsedMagnetCount)
 
   async function copy(magnet: DiscoverMagnet) {
@@ -89,12 +97,30 @@ export function MovieMagnets({
   return (
     <section className="space-y-3">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-sm font-medium tracking-[0.08em]">磁力与文件</h2>
-        {query.data ? (
-          <span className="font-mono text-[11px] tracking-[0.06em] text-muted-foreground">
-            {query.data.length} 条
+        <div className="flex flex-wrap items-baseline gap-2">
+          <h2 className="text-sm font-medium tracking-[0.08em]">磁力与文件</h2>
+          <span className="text-[11px] text-muted-foreground">
+            按 {formatMagnetPrioritySummary(magnetPrefer, 4)} 排序
           </span>
-        ) : null}
+        </div>
+        <div className="flex items-center gap-2.5">
+          {code ? (
+            <a
+              href={`https://ltxlib.dpdns.org/movie/${encodeURIComponent(code)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-full border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-[11px] font-medium text-violet-400 transition-colors hover:bg-violet-500/20"
+              title="在 Jasna-LTX 资源库查看此番号的 LTX 破解资源"
+            >
+              ✨ 查 LTX 库 ↗
+            </a>
+          ) : null}
+          {query.data ? (
+            <span className="font-mono text-[11px] tracking-[0.06em] text-muted-foreground">
+              {query.data.length} 条
+            </span>
+          ) : null}
+        </div>
       </div>
       {connected && account.data?.account && !hasDirectory ? (
         <p className="text-xs leading-5 text-muted-foreground">
@@ -204,13 +230,16 @@ function MagnetRow({
 
   const error = !add.isPending && !upgrade.isPending ? task?.error : undefined
   const quality = magnetQuality(magnet)
+  const isLtx = isLtxMagnet(magnet)
+  const isMismatch = isMismatchMagnet(magnet)
   const source = magnet.sources?.map(item => sourceLabels[item] ?? item).join(' / ')
 
   return (
     <div
       className={cn(
         'grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 py-3.5 [&:not(:last-child)]:border-b [&:not(:last-child)]:border-border/60',
-        recommended && '-mx-2 rounded-lg border-l-2 border-l-gold bg-gold/[0.06] px-2.5'
+        recommended && '-mx-2 rounded-lg border-l-2 border-l-gold bg-gold/[0.06] px-2.5',
+        isMismatch && 'opacity-55'
       )}
     >
       <div className="min-w-0">
@@ -218,6 +247,22 @@ function MagnetRow({
           {recommended ? (
             <Badge variant="outline" className="shrink-0 border-gold/50 text-[10px] text-gold">
               推荐
+            </Badge>
+          ) : null}
+          {isLtx ? (
+            <Badge
+              variant="outline"
+              className="shrink-0 border-violet-500/50 bg-violet-500/15 text-[10px] text-violet-400"
+            >
+              ✨ LTX
+            </Badge>
+          ) : null}
+          {isMismatch ? (
+            <Badge
+              variant="outline"
+              className="shrink-0 border-destructive/50 bg-destructive/15 text-[10px] text-destructive"
+            >
+              疑似串番
             </Badge>
           ) : null}
           <p className="truncate text-sm leading-5 font-medium" title={magnet.name}>
@@ -348,43 +393,58 @@ function magnetQuality(magnet: DiscoverMagnet) {
   return magnet.hd ? 'HD' : 'SD'
 }
 
-// Mirrors the userscript synced preference scoring (hd_sub / uncensored / restored).
+function isLtxMagnet(magnet: DiscoverMagnet) {
+  if (magnet.tags?.includes('LTX')) return true
+  const stripped = magnet.name.replace(/(^|[^a-z0-9])ltx-\d{2,}($|[^a-z0-9])/gi, ' ')
+  return /(^|[^a-z0-9])(ltx(2(\.\d)?)?|jasna)($|[^a-z0-9])/i.test(stripped)
+}
+
+function isMismatchMagnet(magnet: DiscoverMagnet) {
+  return Boolean(magnet.tags?.includes('疑似串番'))
+}
+
+const RANK_WEIGHTS = [140, 75, 42, 22, 10] as const
+
+// Mirrors the synced backend & userscript dynamic priority-order scoring.
 function scoreMagnet(magnet: DiscoverMagnet, prefer: MagnetPrefer) {
+  if (isMismatchMagnet(magnet)) return -1000
   const text = `${magnet.name} ${magnet.tags?.join(' ') ?? ''}`.toLowerCase()
-  const hasSub = magnet.has_subtitle || /中字|字幕|-c\b|-ch\b|-uc\b/.test(text)
+  const hasOfficialSub = magnet.has_subtitle
+  const hasSub = hasOfficialSub || /中字|字幕|-c\b|-ch\b|-uc\b/.test(text)
   const is4K = /(^|\W)(4k|2160p|uhd)(\W|$)/.test(text)
   const isHD = is4K || magnet.hd || /1080p|fhd|高清/.test(text)
-  const isUncensored = /无码|無碼|破解|-u\b|-uc\b|uncensored|leaked/.test(text)
-  const isRestored = /restored|prob4|ai修复|ai修復/.test(text)
+  const isLtx = isLtxMagnet(magnet)
+  const isUncensored =
+    isLtx || /无码|無碼|破解|-u\b|-uc\b|uncensored|leaked|(^|[^a-z0-9])wm($|[^a-z0-9])/.test(text)
+  const isRestored = /restored|prob4|chf3|iris\d|apo\d|ai修复|ai修復/.test(text)
 
+  const order = parseMagnetPriority(prefer)
   let score = 0
-  if (prefer === 'uncensored') {
-    if (isUncensored) score += 75
-    if (hasSub) score += 55
-    if (is4K) score += 35
-    else if (isHD) score += 25
-    if (isRestored) score += 20
-  } else if (prefer === 'restored') {
-    if (isRestored) score += 85
-    if (isUncensored) score += 30
-    if (hasSub) score += 45
-    if (is4K) score += 35
-    else if (isHD) score += 25
-  } else {
-    if (hasSub) score += 65
-    if (is4K) score += 45
-    else if (isHD) score += 35
-    if (isUncensored) score += 12
-    if (isRestored) score += 10
-  }
+  order.forEach((key, idx) => {
+    const w = RANK_WEIGHTS[idx] ?? 10
+    if (key === 'ltx') {
+      if (isLtx) score += w
+    } else if (key === 'sub') {
+      if (hasOfficialSub) score += w
+      else if (hasSub) score += Math.floor((w * 85) / 100)
+    } else if (key === 'hd') {
+      if (is4K) score += w
+      else if (isHD) score += Math.floor((w * 80) / 100)
+    } else if (key === 'uncensored') {
+      if (isUncensored) score += w
+    } else if (key === 'restored') {
+      if (!isLtx && isRestored) score += w
+    }
+  })
 
   const gb = magnet.size / (1024 * 1024 * 1024)
-  if (gb >= 3 && gb <= 12) score += 30
-  else if (gb > 12 && gb <= 25) score += 20
+  if (gb >= 3 && gb <= 14) score += 30
+  else if (gb > 14 && gb <= 22) score += 15
   else if (gb >= 2 && gb < 3) score += 10
   else if (gb >= 1 && gb < 2) score -= 15
   else if (gb > 0 && gb < 1) score -= 65
-  else if (gb > 30) score -= 35
+  else if (gb > 22 && gb <= 30) score -= 15
+  else if (gb > 30) score -= 45
 
   const n = magnet.files_count || 1
   if (n >= 1 && n <= 3) score += 15

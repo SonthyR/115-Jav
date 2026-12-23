@@ -103,11 +103,18 @@ func (a *Aggregator) FindDetailed(ctx context.Context, ref domain.MovieRef) ([]d
 	for _, hash := range order {
 		item := merged[hash]
 		ApplyInference(item)
+		ApplyCodeCheck(item, ref.Code)
 		result = append(result, *item)
 	}
 
-	// 字幕 > 高清 > 体积 > 文件数; JavDB-listed first on ties, then newest.
+	// 正常磁力 > 疑似串番；正常磁力内 字幕 > 高清 > 体积 > 文件数。
 	slices.SortStableFunc(result, func(a, b domain.Magnet) int {
+		if ma, mb := IsMismatch(a), IsMismatch(b); ma != mb {
+			if ma {
+				return 1
+			}
+			return -1
+		}
 		if sa, sb := HasSubtitle(a), HasSubtitle(b); sa != sb {
 			if sa {
 				return -1

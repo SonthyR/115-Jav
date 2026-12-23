@@ -128,15 +128,21 @@ func (service *Service) UpdateTask(ctx context.Context, sess drive.Session, reco
 		return err
 	}
 
-	if service.placer != nil && remote.Status == 2 && remote.FileID != "" && record.FileID == "" && record.ScanTaskID == 0 &&
+	inInbox := remote.DirectoryID != "" && remote.DirectoryID != record.DirectoryID
+	if service.placer != nil && remote.Status == 2 && (remote.FileID != "" || inInbox) && record.FileID == "" && record.ScanTaskID == 0 &&
 		record.Status != offlinedownload.StatusCancelled && record.Status != offlinedownload.StatusFailed {
 		if placed, err := service.placer.Place(ctx, remote.FileID, record.Code); err == nil {
 			remote.FileID = placed
-		} else if remote.DirectoryID != "" && remote.DirectoryID != record.DirectoryID {
-			// Scanning the inbox would index the release outside the library;
-			// the periodic organize run moves and scans it instead.
-			slog.InfoContext(ctx, "offline download left in the organize inbox", "code", record.Code, "reason", err)
-			return service.handOff(ctx, sess, record)
+		} else if inInbox {
+			if remote.FileID == "" {
+				// 115 has not surfaced the finished file in the inbox yet; keep awaiting on the next poll.
+				slog.InfoContext(ctx, "offline download awaiting file in organize inbox", "code", record.Code, "directory_id", remote.DirectoryID, "reason", err)
+			} else {
+				// Scanning the inbox would index the release outside the library;
+				// the periodic organize run moves and scans it instead.
+				slog.InfoContext(ctx, "offline download left in the organize inbox", "code", record.Code, "file_id", remote.FileID, "directory_id", remote.DirectoryID, "reason", err)
+				return service.handOff(ctx, sess, record)
+			}
 		} else {
 			slog.InfoContext(ctx, "offline download left in place", "code", record.Code, "reason", err)
 		}
@@ -214,7 +220,8 @@ func (service *Service) handOff(ctx context.Context, sess drive.Session, record 
 		if err != nil {
 			return err
 		}
-		if current.Hash != record.Hash || current.InfoHash != record.InfoHash || current.Status != offlinedownload.StatusRunning ||
+		if current.Hash != record.Hash || current.InfoHash != record.InfoHash ||
+			(current.Status != offlinedownload.StatusRunning && !(current.Status == offlinedownload.StatusDone && current.AwaitingLocation)) ||
 			current.Recovery != nil && current.Recovery.Action != "" {
 			return nil
 		}

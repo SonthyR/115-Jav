@@ -97,3 +97,64 @@ func TestOfflineDownloadLeftInTheInboxIsNotScanned(t *testing.T) {
 		t.Fatalf("status %s, scan %d, file %q, awaiting %v", current.Status, current.ScanTaskID, current.FileID, current.AwaitingLocation)
 	}
 }
+
+func TestOfflineCompletionInInboxPlacesEvenWhenFileIDIsEmpty(t *testing.T) {
+	service, record, input, _ := offlineFixture(t)
+	calls := 0
+	service.SetPlacer(inboxPlacer{inbox: "inbox", placerFunc: func(_ context.Context, fileID, code string) (string, error) {
+		calls++
+		if fileID != "" || code != input.Code {
+			t.Errorf("Place(%q, %q)", fileID, code)
+		}
+		return "code-folder", nil
+	}})
+	stubOf(t, service.drive).offlineTasks = func(context.Context, string, int) (pan.OfflinePage, error) {
+		return pan.OfflinePage{PageCount: 1, Tasks: []pan.OfflineTask{
+			{Hash: input.InfoHash, Status: 2, Progress: 100, FileID: "", DirectoryID: "inbox"},
+		}}, nil
+	}
+	if err := service.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	current := service.database.OfflineDownload.GetX(t.Context(), record.ID)
+	if current.Status != offlinedownload.StatusDone || current.FileID != "code-folder" || current.ScanTaskID == 0 || calls != 1 {
+		t.Fatalf("status %s, file %q, scan %d, calls %d", current.Status, current.FileID, current.ScanTaskID, calls)
+	}
+}
+
+func TestOfflineSubmitReplacesStaleED2KInboxHistory(t *testing.T) {
+	service, client := offlineAddFixture(t)
+	service.SetPlacer(inboxPlacer{inbox: "inbox"})
+	ed2kMD4 := "c16dd0a68b66d1549b3e98d85689e4df"
+	ed2kURL := "ed2k://|file|ATID-368.mp4|5000000000|" + ed2kMD4 + "|/"
+
+	addCalls := 0
+	removedHash := ""
+	client.addOffline = func(_ context.Context, _, uri, dir string) (string, error) {
+		addCalls++
+		if uri != ed2kURL || dir != "inbox" {
+			t.Errorf("AddOffline(%q, %q)", uri, dir)
+		}
+		if addCalls == 1 {
+			return "", pan.ErrOfflineExists
+		}
+		return ed2kMD4, nil
+	}
+	client.offlineTasks = func(context.Context, string, int) (pan.OfflinePage, error) {
+		return pan.OfflinePage{PageCount: 1, Tasks: []pan.OfflineTask{
+			{Hash: ed2kMD4, Status: 2, Progress: 100, FileID: "inbox", DirectoryID: "inbox"},
+		}}, nil
+	}
+	client.removeOffline = func(_ context.Context, _, hash string) error {
+		removedHash = hash
+		return nil
+	}
+
+	sub, err := service.AddDirectURL(t.Context(), "", "ATID-368", ed2kURL)
+	if err != nil {
+		t.Fatalf("AddDirectURL failed: %v", err)
+	}
+	if addCalls != 2 || removedHash != ed2kMD4 || sub.Status != string(offlinedownload.StatusRunning) {
+		t.Fatalf("addCalls=%d removed=%q status=%q", addCalls, removedHash, sub.Status)
+	}
+}

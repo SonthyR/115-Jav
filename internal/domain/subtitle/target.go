@@ -14,6 +14,11 @@ type Target struct {
 	Uncensored bool
 	// HardSubtitled videos already show Chinese subtitles; no online search is made.
 	HardSubtitled bool
+	// DurationMinutes is the movie's known runtime in minutes (0 if unknown),
+	// used to rank duration-matched subtitles and reject mismatched stubs.
+	DurationMinutes int
+	// Part is the 1-based disc/CD index for split releases (0 for single-file movies).
+	Part int
 }
 
 // Path names a subtitle so Emby attaches it to the .strm and reads its
